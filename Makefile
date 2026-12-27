@@ -14,7 +14,7 @@ CFLAGS += -Wall -Wextra -DVERSION=\"$(VERSION)\" -I. $(shell pkg-config --cflags
 LDLIBS += $(shell pkg-config --libs $(PKGS)) -lm
 
 stacktask: main.c $(GEN) Makefile
-	$(CC) $(CFLAGS) -o $@ main.c $(PROTO)-protocol.c $(LDLIBS) $(LDFLAGS)
+	$(CC) $(CPPFLAGS) $(CFLAGS) -o $@ main.c $(PROTO)-protocol.c $(LDFLAGS) $(LDLIBS)
 
 $(PROTO)-client-protocol.h: protocols/$(PROTO).xml
 	wayland-scanner client-header $< $@
@@ -31,11 +31,18 @@ install: stacktask
 	    install -Dm644 $(APP_ID).svg \
 	        $(DESTDIR)$(PREFIX)/share/icons/hicolor/$${size}x$${size}/apps/$(APP_ID).svg; \
 	done
-	-update-desktop-database -q $(DESTDIR)$(PREFIX)/share/applications 2>/dev/null
-	# a stale icon cache hides new icons from GTK
-	-gtk-update-icon-cache -q -f -t $(DESTDIR)$(PREFIX)/share/icons/hicolor 2>/dev/null
+	sed -e 's|@BINDIR@|$(PREFIX)/bin|' notifications.service.in > notifications.service
+	install -Dm644 notifications.service \
+	    $(DESTDIR)$(PREFIX)/share/dbus-1/services/$(APP_ID).Notifications.service
+	# caches are for installs on this machine (a stale icon cache hides new
+	# icons from GTK); a package's triggers do its own
+	if [ -z "$(DESTDIR)" ]; then \
+	    update-desktop-database -q $(PREFIX)/share/applications 2>/dev/null || true; \
+	    gtk-update-icon-cache -q -f -t $(PREFIX)/share/icons/hicolor 2>/dev/null || true; \
+	fi
 
 uninstall:
+	rm -f $(DESTDIR)$(PREFIX)/share/dbus-1/services/$(APP_ID).Notifications.service
 	rm -f $(DESTDIR)$(PREFIX)/bin/stacktask \
 	      $(DESTDIR)$(PREFIX)/share/applications/$(APP_ID).desktop \
 	      $(DESTDIR)$(PREFIX)/share/icons/hicolor/scalable/apps/$(APP_ID).svg
@@ -44,6 +51,6 @@ uninstall:
 	done
 
 clean:
-	rm -f stacktask $(APP_ID).desktop $(GEN)
+	rm -f stacktask $(APP_ID).desktop notifications.service $(GEN)
 
 .PHONY: install uninstall clean

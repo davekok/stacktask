@@ -1,0 +1,20 @@
+Source: stacktask
+Section: x11
+Priority: optional
+Maintainer: Dave Kok <email@davekok.nl>
+Build-Depends: debhelper-compat (= 13), pkg-config, libgtk-4-dev, libgtk4-layer-shell-dev, libwayland-dev, libwayland-bin
+Standards-Version: 4.7.0
+Homepage: https://github.com/davekok/stacktask
+Vcs-Browser: https://github.com/davekok/stacktask
+Vcs-Git: https://github.com/davekok/stacktask.git
+Rules-Requires-Root: no
+
+Package: stacktask
+Architecture: any
+Depends: ${shlibs:Depends}, ${misc:Depends}
+Recommends: gtklock
+Description: vertical task bar for labwc
+ StackTask is a vertical task bar for labwc and other wlroots compositors:
+ pinned and running apps, an app launcher, tray icons, a clock with a
+ calendar, and a menu for the session. It also shows notifications, with a
+ do not disturb mode.

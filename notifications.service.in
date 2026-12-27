@@ -1,0 +1,5 @@
+[D-BUS Service]
+# Should an app notify while nothing shows notifications, D-Bus starts
+# stacktask.
+Name=org.freedesktop.Notifications
+Exec=@BINDIR@/stacktask

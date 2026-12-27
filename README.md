@@ -104,8 +104,11 @@ The launcher and the card are also app actions, for key bindings:
     su -c 'apt install build-essential pkg-config libgtk-4-dev libgtk4-layer-shell-dev libwayland-dev gtklock'
     make
     ./stacktask
-    make install        # to ~/.local: binary, .desktop file and icon
-                        # (PREFIX=/usr/local to change)
+    make install        # to ~/.local: binary, .desktop file, icon and the
+                        # D-Bus service file (PREFIX=/usr/local to change)
+
+The D-Bus service file makes D-Bus start stacktask should an app notify
+while nothing shows notifications.
 
 The Stack session below starts it. To start it with another labwc session,
 add it to that session's autostart:
@@ -114,27 +117,8 @@ add it to that session's autostart:
 
 ## Stack session
 
-`session/` holds a login session that runs labwc with stacktask as the bar:
-its labwc config (`rc.xml`, `environment`, `autostart`) goes in
-`~/.config/stack/labwc/`, and as root
-
-    su -c /home/davekok/src/stacktask/session/install.sh
-
-installs `stack-session` and the session file, so "Stack" shows on the login
-screen. The window theme, `session/themes/Stack`, goes in
-`~/.local/share/themes/` (`cp -r session/themes/Stack ~/.local/share/themes/`). The autostart starts stacktask (which also shows notifications),
-swayidle (locks after 15 minutes), swaybg (wallpaper), the polkit agent,
-nm-applet, blueman, pasystray and moolticute.
-`session/dbus/org.freedesktop.Notifications.service`, installed to
-`~/.local/share/dbus-1/services/`, makes D-Bus start stacktask rather than
-another notification daemon should an app notify while none runs. Super+Space opens the
-launcher.
-
-Screenshots go through `stack-screenshot` (grim and slurp): Print takes the
-whole screen, Shift+Print an area you drag out, Alt+Print a monitor you
-click. They are saved in `~/Pictures/Screenshots`, copied to the clipboard
-when `wl-copy` (wl-clipboard) is installed, and announced as a notification.
-Ctrl+Shift+Escape opens btop in stackterm.
+The Stack session, which runs labwc with stacktask as the bar, lives in
+[stack-desktop](https://github.com/davekok/stack-desktop).
 
 ## License
 

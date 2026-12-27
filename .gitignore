@@ -3,3 +3,10 @@ nl.davekok.StackTask.desktop
 *-client-protocol.h
 *-protocol.c
 .idea/
+notifications.service
+debian/.debhelper/
+debian/stacktask/
+debian/files
+debian/*.substvars
+debian/debhelper-build-stamp
+debian/*.debhelper.log

@@ -1,5 +1,0 @@
-[D-BUS Service]
-# Should an app notify while nothing shows notifications, D-Bus starts
-# stacktask. Installed to ~/.local/share/dbus-1/services/, which comes before the system's.
-Name=org.freedesktop.Notifications
-Exec=/home/davekok/.local/bin/stacktask
