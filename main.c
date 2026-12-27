@@ -1835,15 +1835,34 @@ static void act_logout(GSimpleAction *a, GVariant *p, gpointer d)
     spawn("labwc --exit");
 }
 
+static void on_logind_done(GObject *src, GAsyncResult *res, gpointer data)
+{
+    GError *err = NULL;
+    GVariant *ret = g_dbus_connection_call_finish(G_DBUS_CONNECTION(src), res, &err);
+    if (ret)
+        g_variant_unref(ret);
+    if (err) {
+        g_warning("%s: %s", (char *)data, err->message);
+        g_error_free(err);
+    }
+    g_free(data);
+    g_object_unref(src);  /* held until logind answered: the request must go out first */
+}
+
+/* Ask logind to reboot or power off; interactive, so polkit may ask */
 static void logind(const char *method)
 {
-    GDBusConnection *sys = g_bus_get_sync(G_BUS_TYPE_SYSTEM, NULL, NULL);
-    if (!sys)
+    GError *err = NULL;
+    GDBusConnection *sys = g_bus_get_sync(G_BUS_TYPE_SYSTEM, NULL, &err);
+    if (!sys) {
+        g_warning("%s: no system bus: %s", method, err->message);
+        g_error_free(err);
         return;
+    }
     g_dbus_connection_call(sys, "org.freedesktop.login1", "/org/freedesktop/login1",
                            "org.freedesktop.login1.Manager", method, g_variant_new("(b)", TRUE),
-                           NULL, G_DBUS_CALL_FLAGS_NONE, -1, NULL, NULL, NULL);
-    g_object_unref(sys);
+                           NULL, G_DBUS_CALL_FLAGS_ALLOW_INTERACTIVE_AUTHORIZATION, -1, NULL,
+                           on_logind_done, g_strdup(method));
 }
 
 static void act_restart(GSimpleAction *a, GVariant *p, gpointer d)
