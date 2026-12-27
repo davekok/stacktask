@@ -34,6 +34,7 @@
 #define VERSION "0.2.3"   /* normally set by the Makefile */
 #endif
 #define BAR_WIDTH      46
+#define FLOAT_LEFT     16   /* every floating panel's room right of the bar */
 #define ICON_SIZE      24
 #define TRAY_ICON_SIZE 18
 #define TILE_ICON_SIZE 48
@@ -179,7 +180,7 @@ static void unparent_popovers(GtkWidget *w)
  * submenu opens in the card with a row to go back, a stateful boolean
  * action shows a check mark.
  */
-#define MENU_GAP    8    /* from the bar, or from a launcher tile */
+#define MENU_GAP    8    /* from a launcher tile */
 #define MENU_MARGIN 8    /* the least room to the screen edges */
 #define MENU_PAD    6    /* .st-menu's padding */
 
@@ -195,17 +196,191 @@ static struct {
 } M;
 
 static GdkMonitor *first_monitor(void);
+static void overlay_on_monitor(GtkWindow *win);
 static void menu_render(void);
+
+/*
+ * The floating panels (launcher, ⋮ card, calendar, menus) are transparent
+ * windows over the whole screen with their card inside. Once shown, a panel
+ * stays mapped: closing it shrinks it to one transparent pixel that lets
+ * clicks through and gives up the keyboard (a full-screen surface holds a
+ * lot of graphics memory). Unmapping and mapping again is what GTK and labwc
+ * handle badly: GTK may commit a frame just after unmapping, which labwc
+ * then refuses as a protocol error, and a fresh surface draws its first
+ * frame at the wrong scale.
+ */
+static void panel_set_full(GtkWindow *win, gboolean full)
+{
+    gtk_layer_set_anchor(win, GTK_LAYER_SHELL_EDGE_LEFT, full);
+    gtk_layer_set_anchor(win, GTK_LAYER_SHELL_EDGE_RIGHT, full);
+    gtk_layer_set_anchor(win, GTK_LAYER_SHELL_EDGE_TOP, full);
+    gtk_layer_set_anchor(win, GTK_LAYER_SHELL_EDGE_BOTTOM, full);
+}
+
+static gboolean panel_shown(GtkWindow *win);
+
+/*
+ * GTK skips a frame that draws nothing at all, so a closed panel would keep
+ * showing its card. Under the card sits an area that draws nothing visible
+ * but always yields a frame.
+ */
+static void draw_nothing(GtkDrawingArea *area, cairo_t *cr, int w, int h, gpointer data)
+{
+    (void)area; (void)cr; (void)w; (void)h; (void)data;
+}
+
+/* the panel's own content, wrapped on first use */
+static GtkWidget *panel_content(GtkWindow *win)
+{
+    GtkWidget *content = g_object_get_data(G_OBJECT(win), "panel-content");
+    if (content)
+        return content;
+    content = gtk_window_get_child(win);
+    g_object_ref(content);
+    gtk_window_set_child(win, NULL);
+    GtkWidget *blank = gtk_drawing_area_new();
+    gtk_drawing_area_set_draw_func(GTK_DRAWING_AREA(blank), draw_nothing, NULL, NULL);
+    gtk_widget_set_can_target(blank, FALSE);
+    gtk_widget_set_size_request(blank, 1, 1);
+    gtk_widget_set_hexpand(blank, TRUE);
+    gtk_widget_set_vexpand(blank, TRUE);
+    GtkWidget *overlay = gtk_overlay_new();
+    gtk_overlay_set_child(GTK_OVERLAY(overlay), blank);
+    gtk_overlay_add_overlay(GTK_OVERLAY(overlay), content);
+    gtk_window_set_child(win, overlay);
+    g_object_unref(content);
+    g_object_set_data(G_OBJECT(win), "panel-content", content);
+    return content;
+}
+
+static gboolean panel_shown(GtkWindow *win)
+{
+    return win && g_object_get_data(G_OBJECT(win), "panel-shown");
+}
+
+/* clicks reach the panel, or go through it */
+static void panel_set_input(GtkWindow *win, gboolean on)
+{
+    GdkSurface *surface = gtk_native_get_surface(GTK_NATIVE(win));
+    if (!surface)
+        return;
+    if (on) {
+        gdk_surface_set_input_region(surface, NULL);
+    } else {
+        cairo_region_t *none = cairo_region_create();
+        gdk_surface_set_input_region(surface, none);
+        cairo_region_destroy(none);
+    }
+}
+
+/* Keep the card transparent until the surface is full size again and has
+ * the monitor's scale: a first frame comes at the old size, and a new
+ * surface learns the scale (1.5, say) only after its first frame. */
+static void on_panel_ready(GdkSurface *surface, GParamSpec *pspec, GtkWindow *win);
+static void on_panel_painted(GdkFrameClock *clock, GtkWindow *win);
+
+static void panel_reveal(GtkWindow *win)
+{
+    GdkSurface *surface = g_object_steal_data(G_OBJECT(win), "reveal-surface");
+    if (surface) {
+        g_signal_handlers_disconnect_by_func(surface, on_panel_ready, win);
+        g_signal_handlers_disconnect_by_func(gdk_surface_get_frame_clock(surface),
+                                             on_panel_painted, win);
+    }
+    guint id = GPOINTER_TO_UINT(g_object_steal_data(G_OBJECT(win), "reveal-timeout"));
+    if (id)
+        g_source_remove(id);
+    if (panel_shown(win))
+        gtk_widget_set_opacity(panel_content(win), 1.0);
+}
+
+static gboolean scale_is_right(GdkSurface *surface)
+{
+    GdkMonitor *m = first_monitor();
+    return !surface || !m ||
+           G_APPROX_VALUE(gdk_surface_get_scale(surface), gdk_monitor_get_scale(m), 0.01);
+}
+
+static gboolean panel_ready(GdkSurface *surface)
+{
+    GdkSurface *bar = gtk_native_get_surface(GTK_NATIVE(S.bar));
+    return scale_is_right(surface) &&
+           (!bar || gdk_surface_get_height(surface) == gdk_surface_get_height(bar));
+}
+
+/* the first frame after a scale change may still go into a buffer of the
+ * old size; show the card from the frame after that */
+static void on_panel_painted(GdkFrameClock *clock, GtkWindow *win)
+{
+    g_signal_handlers_disconnect_by_func(clock, on_panel_painted, win);
+    panel_reveal(win);
+}
+
+static void on_panel_ready(GdkSurface *surface, GParamSpec *pspec, GtkWindow *win)
+{
+    (void)pspec;
+    if (!panel_ready(surface))
+        return;
+    g_signal_handlers_disconnect_by_func(surface, on_panel_ready, win);
+    GdkFrameClock *clock = gdk_surface_get_frame_clock(surface);
+    g_signal_connect(clock, "after-paint", G_CALLBACK(on_panel_painted), win);
+    gdk_frame_clock_request_phase(clock, GDK_FRAME_CLOCK_PHASE_PAINT);
+}
+
+/* should the scale never change after all, show it anyway */
+static gboolean on_panel_reveal_timeout(gpointer win)
+{
+    g_object_steal_data(G_OBJECT(win), "reveal-timeout");
+    panel_reveal(win);
+    return G_SOURCE_REMOVE;
+}
+
+static void panel_present(GtkWindow *win)
+{
+    GtkWidget *child = panel_content(win);
+    g_object_set_data(G_OBJECT(win), "panel-shown", GINT_TO_POINTER(1));
+    gtk_widget_set_opacity(child, 0.0);
+    gtk_widget_set_visible(child, TRUE);
+    gtk_widget_set_can_target(child, TRUE);
+    overlay_on_monitor(win);
+    panel_set_full(win, TRUE);
+    gtk_layer_set_keyboard_mode(win, GTK_LAYER_SHELL_KEYBOARD_MODE_EXCLUSIVE);
+    panel_set_input(win, TRUE);
+    gtk_window_present(win);
+    GdkSurface *surface = gtk_native_get_surface(GTK_NATIVE(win));
+    if (!surface || panel_ready(surface)) {
+        gtk_widget_set_opacity(child, 1.0);
+        return;
+    }
+    g_object_set_data(G_OBJECT(win), "reveal-surface", surface);
+    g_signal_connect(surface, "notify::scale", G_CALLBACK(on_panel_ready), win);
+    g_signal_connect(surface, "notify::height", G_CALLBACK(on_panel_ready), win);
+    g_object_set_data(G_OBJECT(win), "reveal-timeout",
+                      GUINT_TO_POINTER(g_timeout_add(250, on_panel_reveal_timeout, win)));
+}
+
+static void panel_hide(GtkWindow *win)
+{
+    GtkWidget *child = panel_content(win);
+    g_object_set_data(G_OBJECT(win), "panel-shown", NULL);
+    panel_reveal(win);
+    gtk_widget_set_visible(child, FALSE);
+    gtk_widget_set_can_target(child, FALSE);
+    panel_set_input(win, FALSE);
+    gtk_layer_set_keyboard_mode(win, GTK_LAYER_SHELL_KEYBOARD_MODE_NONE);
+    gtk_window_set_default_size(win, 1, 1);
+    panel_set_full(win, FALSE);
+}
 
 static gboolean menu_visible(void)
 {
-    return M.win && gtk_widget_get_visible(GTK_WIDGET(M.win));
+    return panel_shown(M.win);
 }
 
 static void menu_hide(void)
 {
     if (menu_visible())
-        gtk_widget_set_visible(GTK_WIDGET(M.win), FALSE);
+        panel_hide(M.win);
     g_clear_object(&M.model);
     g_clear_object(&M.group);
     g_clear_pointer(&M.prefix, g_free);
@@ -488,11 +663,11 @@ static void popup_menu(GtkWidget *anchor, GMenuModel *model,
                                   &GRAPHENE_POINT_INIT(gtk_widget_get_width(anchor), 0), &p))
         p = GRAPHENE_POINT_INIT(0, 0);
     M.anchor_y = (int)p.y;
-    M.x = root == GTK_WIDGET(S.bar) ? MENU_GAP : (int)p.x + MENU_GAP;
+    M.x = root == GTK_WIDGET(S.bar) ? FLOAT_LEFT : (int)p.x + MENU_GAP;
 
-    gtk_layer_set_monitor(M.win, first_monitor());
+    overlay_on_monitor(M.win);
     menu_render();
-    gtk_window_present(M.win);
+    panel_present(M.win);
 }
 
 static void launch(GAppInfo *info, const char *action)
@@ -1901,7 +2076,7 @@ static void dots_draw(GtkDrawingArea *area, cairo_t *cr, int w, int h, gpointer 
 #define NOTE_TIMEOUT_MS 6000
 #define MAX_POPUPS      5
 #define CARD_WIDTH      360
-#define CARD_LEFT       16   /* right of the bar */
+#define CARD_LEFT       FLOAT_LEFT
 #define CARD_BOTTOM     12   /* room below for the shadow */
 #define SHADOW_ROOM     12   /* transparent margin in which pop-up shadows show */
 #define NOTIFY_NAME     "org.freedesktop.Notifications"
@@ -1941,6 +2116,7 @@ static struct {
 } P;
 
 static GdkMonitor *first_monitor(void);
+static void overlay_on_monitor(GtkWindow *win);
 
 static void note_unref_if_unused(Note *n)
 {
@@ -2011,7 +2187,7 @@ static GdkTexture *image_data_texture(GVariant *v)
 
 static gboolean session_visible(void)
 {
-    return P.win && gtk_widget_get_visible(GTK_WIDGET(P.win));
+    return panel_shown(P.win);
 }
 
 static void session_render_notes(void);
@@ -2430,7 +2606,7 @@ static void session_hide(void)
 {
     if (!session_visible())
         return;
-    gtk_widget_set_visible(GTK_WIDGET(P.win), FALSE);
+    panel_hide(P.win);
     popwin_update();  /* the pop-ups were hidden under the card */
     if (P.tick) {
         g_source_remove(P.tick);
@@ -2597,9 +2773,9 @@ static void session_toggle(void)
     calendar_hide();
     if (!P.win)
         session_build();
-    gtk_layer_set_monitor(P.win, first_monitor());
+    overlay_on_monitor(P.win);
     session_render_notes();
-    gtk_window_present(P.win);
+    panel_present(P.win);
     popwin_update();
     P.tick = g_timeout_add_seconds(1, session_tick, NULL);
 }
@@ -2614,13 +2790,13 @@ static struct {
 
 static gboolean calendar_visible(void)
 {
-    return K.win && gtk_widget_get_visible(GTK_WIDGET(K.win));
+    return panel_shown(K.win);
 }
 
 static void calendar_hide(void)
 {
     if (calendar_visible()) {
-        gtk_widget_set_visible(GTK_WIDGET(K.win), FALSE);
+        panel_hide(K.win);
         popwin_update();
     }
 }
@@ -2705,8 +2881,8 @@ static void calendar_toggle(void)
     GDateTime *now = g_date_time_new_now_local();
     gtk_calendar_select_day(GTK_CALENDAR(K.calendar), now);
     g_date_time_unref(now);
-    gtk_layer_set_monitor(K.win, first_monitor());
-    gtk_window_present(K.win);
+    overlay_on_monitor(K.win);
+    panel_present(K.win);
     popwin_update();
 }
 
@@ -3079,6 +3255,8 @@ static gboolean launcher_render(gpointer data)
 {
     (void)data;
     L.render_id = 0;
+    if (!L.apps)  /* not loaded until the first opening */
+        return G_SOURCE_REMOVE;
     L.syncing = TRUE;
     gtk_flow_box_remove_all(GTK_FLOW_BOX(L.flow));
     gtk_list_box_remove_all(GTK_LIST_BOX(L.list1));
@@ -3176,8 +3354,8 @@ static void launcher_render_later(void)
 
 static void launcher_hide(void)
 {
-    if (L.win && gtk_widget_get_visible(GTK_WIDGET(L.win)))
-        gtk_widget_set_visible(GTK_WIDGET(L.win), FALSE);
+    if (panel_shown(L.win))
+        panel_hide(L.win);
 }
 
 static void launcher_go(int cat, const char *sub)
@@ -3333,6 +3511,24 @@ static GdkMonitor *first_monitor(void)
     return m;
 }
 
+/*
+ * The floating panels are transparent windows over the whole screen with
+ * their card inside. Before the compositor's configure GTK would size one
+ * to its card (or to the pixel it shrinks to when closed); starting at the
+ * monitor's size keeps that first frame from showing a small card.
+ */
+static void overlay_on_monitor(GtkWindow *win)
+{
+    GdkMonitor *m = first_monitor();
+    if (gtk_layer_get_monitor(win) != m)
+        gtk_layer_set_monitor(win, m);
+    if (m) {
+        GdkRectangle r;
+        gdk_monitor_get_geometry(m, &r);
+        gtk_window_set_default_size(win, r.width, r.height);
+    }
+}
+
 static GtkWidget *side_new(GtkWidget **list, GCallback activated, gboolean mid)
 {
     *list = gtk_list_box_new();
@@ -3363,7 +3559,7 @@ static void launcher_build(void)
     gtk_layer_set_namespace(L.win, "stacktask-launcher");
     gtk_layer_set_layer(L.win, GTK_LAYER_SHELL_LAYER_OVERLAY);
     gtk_layer_set_keyboard_mode(L.win, GTK_LAYER_SHELL_KEYBOARD_MODE_EXCLUSIVE);
-    gtk_layer_set_monitor(L.win, first_monitor());
+    overlay_on_monitor(L.win);
     /* all edges, but outside the bar's exclusive zone: a click on the
      * transparent part around the panel closes it */
     gtk_layer_set_anchor(L.win, GTK_LAYER_SHELL_EDGE_LEFT, TRUE);
@@ -3460,14 +3656,14 @@ static void launcher_show(void)
         L.render_id = 0;
     }
     launcher_render(NULL);
-    gtk_layer_set_monitor(L.win, first_monitor());
-    gtk_window_present(L.win);
+    overlay_on_monitor(L.win);
+    panel_present(L.win);
     gtk_widget_grab_focus(L.search);
 }
 
 static void launcher_toggle(void)
 {
-    if (L.win && gtk_widget_get_visible(GTK_WIDGET(L.win)))
+    if (panel_shown(L.win))
         launcher_hide();
     else
         launcher_show();
@@ -3571,7 +3767,7 @@ static const char *css =
     /* launcher */
     "window.st-launcher { background: transparent; }"
     /* floating: a gap to the bar and the top, rounded all round, a shadow */
-    ".st-panel { background: " FRAME_COLOR "; padding: 8px; margin: 0 16px 0 8px;"
+    ".st-panel { background: " FRAME_COLOR "; padding: 8px; margin: 0 16px;"
     "  border-radius: 10px; box-shadow: 0 4px 16px rgba(0,0,0,0.55),"
     "  0 0 0 1px rgba(255,255,255,0.06); }"
     ".st-search { font-family: Sans; font-size: 9.5pt; color: #ffffff; background: #1e1e1e;"
@@ -3656,6 +3852,7 @@ static void build_bar(void)
     gtk_widget_add_css_class(add, "st-add");
     gtk_widget_set_focusable(add, FALSE);
     g_signal_connect(add, "clicked", G_CALLBACK(on_add_clicked), NULL);
+    add_right_click(add);
 
     GtkWidget *column = gtk_box_new(GTK_ORIENTATION_VERTICAL, 0);
     gtk_widget_set_margin_top(column, 6);
@@ -3688,6 +3885,47 @@ static void build_bar(void)
 
 /* ------------------------------------------------------------------ */
 /* Application                                                        */
+
+/*
+ * Map every panel, closed, right after start: a new surface learns the
+ * monitor's scale from labwc only once it is on screen (each surface for
+ * itself), and better then than at its first opening.
+ */
+static void panel_prepare(GtkWindow *win)
+{
+    overlay_on_monitor(win);
+    panel_hide(win);
+    gtk_window_present(win);
+    panel_set_input(win, FALSE);
+}
+
+static gboolean panels_prepare(gpointer data)
+{
+    (void)data;
+    if (!M.win)
+        menu_build();
+    if (!P.win)
+        session_build();
+    if (!K.win)
+        calendar_build();
+    if (!L.win)
+        launcher_build();
+    panel_prepare(M.win);
+    panel_prepare(P.win);
+    panel_prepare(K.win);
+    panel_prepare(L.win);
+    return G_SOURCE_REMOVE;
+}
+
+/* prepare the panels once the bar has its scale, so it is not kept waiting */
+static void on_bar_scale(GdkSurface *bar, GParamSpec *pspec, gpointer data)
+{
+    (void)pspec; (void)data;
+    if (!scale_is_right(bar))
+        return;
+    g_signal_handlers_disconnect_by_func(bar, on_bar_scale, NULL);
+    g_idle_add(panels_prepare, NULL);
+}
 
 static void on_activate(GtkApplication *app, gpointer data)
 {
@@ -3730,6 +3968,11 @@ static void on_activate(GtkApplication *app, gpointer data)
         tray_init();
     notify_init();
     schedule_refresh();
+    GdkSurface *bar = gtk_native_get_surface(GTK_NATIVE(S.bar));
+    if (bar && !scale_is_right(bar))
+        g_signal_connect(bar, "notify::scale", G_CALLBACK(on_bar_scale), NULL);
+    else
+        g_idle_add(panels_prepare, NULL);
 }
 
 /* App actions, over D-Bus too: gdbus call --session --dest nl.davekok.StackTask
