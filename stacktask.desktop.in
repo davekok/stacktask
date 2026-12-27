@@ -1,0 +1,14 @@
+[Desktop Entry]
+Type=Application
+Version=1.5
+Name=StackTask
+GenericName=Task Bar
+Comment=Vertical task bar with pinned apps, a launcher, tray and clock
+Keywords=panel;taskbar;dock;launcher;tray;
+TryExec=@BINDIR@/stacktask
+Exec=@BINDIR@/stacktask
+Icon=@APP_ID@
+Terminal=false
+NoDisplay=true
+Categories=GTK;System;
+StartupWMClass=@APP_ID@

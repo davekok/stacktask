@@ -1,0 +1,10 @@
+# Example environment file for Xfce
+
+# Set keyboard layout to English
+XKB_DEFAULT_LAYOUT=
+
+# Set cursor theme
+XCURSOR_THEME=Adwaita
+
+# Use only the NVIDIA GPU
+WLR_DRM_DEVICES=/dev/dri/nvidia-card

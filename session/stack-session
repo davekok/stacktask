@@ -1,0 +1,10 @@
+#!/bin/sh
+# Start the Stack session: labwc with its own config, with stacktask as the
+# bar. Installed to /usr/local/bin and run by the login screen through
+# /usr/share/wayland-sessions/stack.desktop.
+# stacktask, stackterm and stackfolder live here
+export PATH="$HOME/.local/bin:$PATH"
+export XDG_CURRENT_DESKTOP=Stack:wlroots
+export XDG_SESSION_DESKTOP=stack
+export XDG_SESSION_TYPE=wayland
+exec labwc --config-dir "${XDG_CONFIG_HOME:-$HOME/.config}/stack/labwc"

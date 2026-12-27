@@ -1,0 +1,7 @@
+[Desktop Entry]
+Type=Application
+Name=Stack
+Comment=labwc with StackTask as the bar
+Exec=/usr/local/bin/stack-session
+TryExec=/usr/local/bin/stack-session
+DesktopNames=Stack;wlroots

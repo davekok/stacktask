@@ -1,0 +1,12 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="128" height="128" viewBox="0 0 128 128">
+  <!-- a vertical bar drawn as an outline on the left, holding three app
+       squares and a clock stripe at the bottom; on a black rounded frame
+       like StackTerm's and StackFolder's -->
+  <rect x="4" y="4" width="120" height="120" rx="26" fill="#000"/>
+  <rect x="20" y="18" width="34" height="92" rx="9" fill="#000" stroke="#8a8a88" stroke-width="7"/>
+  <rect x="29" y="29" width="16" height="16" rx="4" fill="#ff4f4f"/>
+  <rect x="29" y="51" width="16" height="16" rx="4" fill="#2f6db0"/>
+  <rect x="29" y="73" width="16" height="16" rx="4" fill="#e5a50a"/>
+  <rect x="29" y="96" width="16" height="4" rx="2" fill="#ffffff"/>
+  <rect x="66" y="30" width="44" height="68" rx="8" fill="none" stroke="#5c5c5a" stroke-width="5"/>
+</svg>
