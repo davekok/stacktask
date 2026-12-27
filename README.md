@@ -71,15 +71,21 @@ The clock shows 24-hour time; click it for a calendar, a floating card in
 the same place as the ⋮ card (Escape or a click beside it closes it).
 
 stacktask is also the notification daemon (org.freedesktop.Notifications):
-pop-ups appear in the bottom left, right of the bar, newest on top, up to
-five. They go after 6 seconds (or the time the app asks for); critical ones
-stay, with a red border, until clicked. A click runs the app's default action
+pop-ups appear together in one card in the bottom left, right of the bar,
+newest on top, the card growing with each one, up to five. Each goes after
+6 seconds (or the time the app asks for); critical ones stay, with a red
+title and the card edged in red, until clicked. A click runs the app's default action
 if it has one and dismisses the pop-up; other actions show as buttons.
 
 ⋮ opens a floating card in the same place, over the pop-ups: the
-notifications of the last minute, newest first with their age, then Lock
-screen, Log out, Restart and Shut down. Escape or a click beside the card
-closes it.
+notifications of the last minute, newest first with their age, then Do not
+disturb, Lock screen, Log out, Restart and Shut down, and last the name and
+version. Escape or a click beside the card closes it.
+
+With Do not disturb checked, notifications do not pop up (critical ones
+still do); an orange dot on ⋮ says some came in. The card then lists them
+all, however old, until it closes. Do not disturb is off again when
+stacktask starts.
 
 Inside an Xfce session the session actions go through xfce4-session.
 Elsewhere, or when Xfce has no lock command set, locking runs gtklock (or
@@ -92,7 +98,8 @@ The launcher and the card are also app actions, for key bindings:
         --object-path /nl/davekok/StackTask \
         --method org.gtk.Actions.Activate session [] {}
 
-(`launcher` for the launcher, `calendar` for the calendar.)
+(`launcher` for the launcher, `calendar` for the calendar,
+`do-not-disturb` to switch Do not disturb on or off.)
 
 ## Build
 

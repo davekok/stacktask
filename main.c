@@ -30,7 +30,7 @@
 
 #define APP_ID         "nl.davekok.StackTask"
 #define FRAME_COLOR    "#353535"  /* labwc theme's window.active.title.bg.color */
-#define BAR_WIDTH      40
+#define BAR_WIDTH      46
 #define ICON_SIZE      24
 #define TRAY_ICON_SIZE 18
 #define TILE_ICON_SIZE 48
@@ -1938,6 +1938,7 @@ typedef struct {
     int         timeout;      /* ms, 0: until dismissed */
     GdkTexture *image;
     gboolean    in_history;
+    gboolean    missed;       /* came in during do not disturb, not seen yet */
     GtkWidget  *popup;        /* while shown as a pop-up */
     guint       timer;
 } Note;
@@ -1945,11 +1946,15 @@ typedef struct {
 enum { ACT_LOCK, ACT_LOGOUT, ACT_RESTART, ACT_SHUTDOWN };
 
 static struct {
-    GQueue     notes;         /* Note* of the last minute, oldest first */
+    GQueue     notes;         /* Note* of the last minute, or missed; oldest first */
+    gboolean   dnd;           /* do not disturb: no pop-ups, a dot on ⋮ instead */
+    GtkWidget *dot;           /* on ⋮ while there are missed notifications */
+    GtkWidget *dnd_check;
     GList     *popups;        /* Note* shown as pop-ups, oldest first */
     guint32    next_id;
     GtkWindow *popwin;
-    GtkWidget *popbox;
+    GtkWidget *popbox;        /* the pop-ups, newest first, in */
+    GtkWidget *popcard;       /* one card like the ⋮ card's */
     GtkWindow *win;           /* the ⋮ card */
     GtkWidget *card, *notes_inset, *notes_box;
     guint      tick;
@@ -1970,15 +1975,24 @@ static void note_unref_if_unused(Note *n)
     g_free(n);
 }
 
+/* Drop what is older than a minute, unless missed */
 static void notes_prune(void)
 {
     gint64 now = g_get_real_time();
-    while (!g_queue_is_empty(&P.notes) &&
-           now - ((Note *)g_queue_peek_head(&P.notes))->time > NOTE_WINDOW_US) {
-        Note *n = g_queue_pop_head(&P.notes);
-        n->in_history = FALSE;
-        note_unref_if_unused(n);
+    gboolean missed = FALSE;
+    for (GList *l = P.notes.head, *next; l; l = next) {
+        next = l->next;
+        Note *n = l->data;
+        if (n->missed) {
+            missed = TRUE;
+        } else if (now - n->time > NOTE_WINDOW_US) {
+            g_queue_delete_link(&P.notes, l);
+            n->in_history = FALSE;
+            note_unref_if_unused(n);
+        }
     }
+    if (P.dot)
+        gtk_widget_set_visible(P.dot, missed);
 }
 
 /* Bodies may hold markup (<b>, <i>, <a href>, <img>) though we do not ask
@@ -2032,6 +2046,13 @@ static gboolean calendar_visible(void);
 /* Pop-ups hide under the ⋮ card and the calendar, which open in their place */
 static void popwin_update(void)
 {
+    gboolean critical = FALSE;
+    for (GList *l = P.popups; l; l = l->next)
+        critical |= ((Note *)l->data)->urgency == 2;
+    if (critical)
+        gtk_widget_add_css_class(P.popcard, "st-critical");
+    else
+        gtk_widget_remove_css_class(P.popcard, "st-critical");
     gtk_widget_set_visible(GTK_WIDGET(P.popwin),
                            P.popups != NULL && !session_visible() && !calendar_visible());
 }
@@ -2142,13 +2163,15 @@ static GtkWidget *wrapped_label(const char *text, const char *css, int lines)
 /* Icon, summary and body; a pop-up adds the action buttons, a card row the age */
 static GtkWidget *note_widget(Note *n, gboolean popup, gint64 now)
 {
-    GtkWidget *row = gtk_box_new(GTK_ORIENTATION_HORIZONTAL, popup ? 12 : 10);
-    gtk_widget_add_css_class(row, popup ? "st-popup" : "st-note");
+    GtkWidget *row = gtk_box_new(GTK_ORIENTATION_HORIZONTAL, 10);
+    gtk_widget_add_css_class(row, "st-note");
+    if (popup)
+        gtk_widget_add_css_class(row, "st-popup");
     if (n->urgency == 0)
         gtk_widget_add_css_class(row, "st-low");
     else if (n->urgency == 2)
         gtk_widget_add_css_class(row, "st-critical");
-    gtk_box_append(GTK_BOX(row), note_icon(n, popup ? 40 : 32));
+    gtk_box_append(GTK_BOX(row), note_icon(n, 32));
 
     GtkWidget *text = gtk_box_new(GTK_ORIENTATION_VERTICAL, 2);
     gtk_widget_set_hexpand(text, TRUE);
@@ -2177,7 +2200,6 @@ static GtkWidget *note_widget(Note *n, gboolean popup, gint64 now)
     gtk_box_append(GTK_BOX(row), text);
 
     if (popup) {
-        gtk_widget_set_size_request(row, CARD_WIDTH, -1);
         GtkGesture *click = gtk_gesture_click_new();
         gtk_gesture_single_set_button(GTK_GESTURE_SINGLE(click), 0);
         g_signal_connect(click, "released", G_CALLBACK(on_popup_released), GUINT_TO_POINTER(n->id));
@@ -2284,9 +2306,16 @@ static guint32 notify(const char *app, guint32 replaces, const char *icon, const
         n->in_history = TRUE;
         g_queue_push_tail(&P.notes, n);
     }
+    /* do not disturb: only critical ones show; the rest wait behind the dot */
+    if (P.dnd && n->urgency < 2 && !session_visible()) {
+        if (n->in_history)
+            n->missed = TRUE;
+        if (n->popup)
+            popup_close(n, CLOSE_CALLED);
+    } else {
+        popup_show(n);
+    }
     notes_prune();
-
-    popup_show(n);
     if (session_visible())
         session_render_notes();
     return n->id;
@@ -2365,12 +2394,22 @@ static void notify_init(void)
      * not cut off; the pop-ups stay where the ⋮ card is */
     gtk_layer_set_margin(P.popwin, GTK_LAYER_SHELL_EDGE_LEFT, CARD_LEFT - SHADOW_ROOM);
     gtk_layer_set_margin(P.popwin, GTK_LAYER_SHELL_EDGE_BOTTOM, CARD_BOTTOM - SHADOW_ROOM);
-    P.popbox = gtk_box_new(GTK_ORIENTATION_VERTICAL, 8);
-    gtk_widget_set_margin_start(P.popbox, SHADOW_ROOM);
-    gtk_widget_set_margin_end(P.popbox, SHADOW_ROOM);
-    gtk_widget_set_margin_top(P.popbox, SHADOW_ROOM);
-    gtk_widget_set_margin_bottom(P.popbox, SHADOW_ROOM);
-    gtk_window_set_child(P.popwin, P.popbox);
+    /* all pop-ups in one card, as the ⋮ card lists them, growing upwards */
+    P.popbox = gtk_box_new(GTK_ORIENTATION_VERTICAL, 0);
+    GtkWidget *inset = gtk_box_new(GTK_ORIENTATION_VERTICAL, 0);
+    gtk_widget_add_css_class(inset, "st-inset");
+    gtk_widget_add_css_class(inset, "st-notes");
+    gtk_widget_set_overflow(inset, GTK_OVERFLOW_HIDDEN);
+    gtk_box_append(GTK_BOX(inset), P.popbox);
+    P.popcard = gtk_box_new(GTK_ORIENTATION_VERTICAL, 0);
+    gtk_widget_add_css_class(P.popcard, "st-card");
+    gtk_widget_set_size_request(P.popcard, CARD_WIDTH, -1);
+    gtk_widget_set_margin_start(P.popcard, SHADOW_ROOM);
+    gtk_widget_set_margin_end(P.popcard, SHADOW_ROOM);
+    gtk_widget_set_margin_top(P.popcard, SHADOW_ROOM);
+    gtk_widget_set_margin_bottom(P.popcard, SHADOW_ROOM);
+    gtk_box_append(GTK_BOX(P.popcard), inset);
+    gtk_window_set_child(P.popwin, P.popcard);
 
     static const GDBusInterfaceVTable vtable = { notify_call, NULL, NULL, { 0 } };
     GDBusNodeInfo *info = g_dbus_node_info_new_for_xml(notify_xml, NULL);
@@ -2386,7 +2425,8 @@ static void notify_init(void)
                                  NULL, on_notify_lost, NULL, NULL);
 }
 
-/* The ⋮ card's list: newest first, each for a minute */
+/* The ⋮ card's list: newest first, each for a minute, or until seen when
+ * missed during do not disturb */
 static void session_render_notes(void)
 {
     notes_prune();
@@ -2408,14 +2448,46 @@ static gboolean session_tick(gpointer data)
 
 static void session_hide(void)
 {
-    if (session_visible()) {
-        gtk_widget_set_visible(GTK_WIDGET(P.win), FALSE);
-        popwin_update();  /* the pop-ups were hidden under the card */
-    }
+    if (!session_visible())
+        return;
+    gtk_widget_set_visible(GTK_WIDGET(P.win), FALSE);
+    popwin_update();  /* the pop-ups were hidden under the card */
     if (P.tick) {
         g_source_remove(P.tick);
         P.tick = 0;
     }
+    /* the missed ones have been seen now */
+    for (GList *l = P.notes.head; l; l = l->next)
+        ((Note *)l->data)->missed = FALSE;
+    notes_prune();
+}
+
+static void act_app_dnd(GSimpleAction *a, GVariant *p, gpointer d);
+
+static void on_dnd_clicked(GtkButton *b, gpointer data)
+{
+    (void)b; (void)data;
+    act_app_dnd(NULL, NULL, NULL);
+}
+
+static GtkWidget *dnd_button(void)
+{
+    GtkWidget *box = gtk_box_new(GTK_ORIENTATION_HORIZONTAL, 8);
+    GtkWidget *label = gtk_label_new("Do not disturb");
+    gtk_label_set_xalign(GTK_LABEL(label), 0);
+    gtk_widget_set_hexpand(label, TRUE);
+    P.dnd_check = gtk_image_new_from_icon_name("object-select-symbolic");
+    gtk_image_set_pixel_size(GTK_IMAGE(P.dnd_check), 14);
+    gtk_widget_set_opacity(P.dnd_check, P.dnd ? 1.0 : 0.0);
+    gtk_box_append(GTK_BOX(box), label);
+    gtk_box_append(GTK_BOX(box), P.dnd_check);
+    GtkWidget *b = gtk_button_new();
+    gtk_button_set_child(GTK_BUTTON(b), box);
+    gtk_widget_add_css_class(b, "flat");
+    gtk_widget_add_css_class(b, "st-action");
+    gtk_widget_set_focusable(b, FALSE);
+    g_signal_connect(b, "clicked", G_CALLBACK(on_dnd_clicked), NULL);
+    return b;
 }
 
 static void on_session_action(GtkButton *b, gpointer which)
@@ -2483,6 +2555,8 @@ static void session_build(void)
     gtk_box_append(GTK_BOX(P.notes_inset), P.notes_box);
 
     GtkWidget *actions = gtk_box_new(GTK_ORIENTATION_VERTICAL, 0);
+    gtk_box_append(GTK_BOX(actions), dnd_button());
+    gtk_box_append(GTK_BOX(actions), gtk_separator_new(GTK_ORIENTATION_HORIZONTAL));
     gtk_box_append(GTK_BOX(actions), action_button("Lock screen", ACT_LOCK));
     gtk_box_append(GTK_BOX(actions), action_button("Log out", ACT_LOGOUT));
     gtk_box_append(GTK_BOX(actions), gtk_separator_new(GTK_ORIENTATION_HORIZONTAL));
@@ -2670,7 +2744,17 @@ static GtkWidget *session_button_new(void)
     gtk_drawing_area_set_content_height(GTK_DRAWING_AREA(dots), PLUS_SIZE);
     gtk_drawing_area_set_draw_func(GTK_DRAWING_AREA(dots), dots_draw, NULL, NULL);
     gtk_widget_set_halign(dots, GTK_ALIGN_CENTER);
-    gtk_button_set_child(GTK_BUTTON(button), dots);
+    /* the dot, as on a StackTerm tab with new output */
+    P.dot = gtk_label_new("●");
+    gtk_widget_add_css_class(P.dot, "st-activity");
+    gtk_widget_set_halign(P.dot, GTK_ALIGN_END);
+    gtk_widget_set_valign(P.dot, GTK_ALIGN_CENTER);
+    gtk_widget_set_can_target(P.dot, FALSE);
+    gtk_widget_set_visible(P.dot, FALSE);
+    GtkWidget *overlay = gtk_overlay_new();
+    gtk_overlay_set_child(GTK_OVERLAY(overlay), dots);
+    gtk_overlay_add_overlay(GTK_OVERLAY(overlay), P.dot);
+    gtk_button_set_child(GTK_BUTTON(button), overlay);
     gtk_widget_add_css_class(button, "flat");
     gtk_widget_add_css_class(button, "st-more");
     gtk_widget_set_focusable(button, FALSE);
@@ -3437,34 +3521,33 @@ static void on_add_clicked(GtkButton *b, gpointer data)
 static const char *css =
     "window.st-bar { background: " FRAME_COLOR "; }"
     ".st-bar scrolledwindow, .st-bar viewport { background: transparent; }"
-    ".st-item { margin: 2px 4px; padding: 4px 0; border-radius: 6px; }"
+    ".st-item { margin: 3px 6px; padding: 6px 0; border-radius: 6px; }"
     ".st-item:hover { background: #444444; }"
     ".st-item.st-active { background: #505050; }"
     ".st-item.st-idle image { opacity: 0.55; }"
     ".st-item.st-idle:hover image { opacity: 0.85; }"
     ".st-badge { font-family: Sans; font-size: 6.5pt; font-weight: bold; color: #ffffff;"
     "  background: #2f6db0; border-radius: 6px; padding: 0 3px; min-width: 6px; }"
-    ".st-sep { background: #4a4a4a; min-height: 1px; margin: 4px 9px; }"
-    ".st-bar .st-add { margin: 0 4px 2px; padding: 4px 0 6px; min-height: 0; min-width: 0;"
+    ".st-sep { background: #4a4a4a; min-height: 1px; margin: 6px 11px; }"
+    ".st-bar .st-add { margin: 3px 6px; padding: 4px 0 6px; min-height: 0; min-width: 0;"
     "  border-radius: 6px; color: #a8a8a6; background: none; box-shadow: none; }"
     ".st-bar .st-add:hover { color: #ffffff; }"
-    ".st-tray-item { margin: 1px 4px; padding: 4px 0; border-radius: 6px; }"
+    ".st-tray-item { margin: 2px 6px; padding: 5px 0; border-radius: 6px; }"
     ".st-tray-item:hover { background: #444444; }"
     ".st-bar .st-clock { font-family: Sans; font-size: 9pt; font-weight: bold; color: #eeeeec;"
-    "  margin: 4px 2px 0; padding: 4px 0; min-height: 0; min-width: 0; border-radius: 6px;"
+    "  margin: 6px 4px 0; padding: 5px 0; min-height: 0; min-width: 0; border-radius: 6px;"
     "  background: none; box-shadow: none; }"
     ".st-bar .st-clock:hover { background: #444444; }"
-    ".st-bar .st-more { margin: 0 4px 4px; padding: 6px 0; min-height: 0; min-width: 0;"
+    ".st-bar .st-more { margin: 2px 6px 8px; padding: 6px 0; min-height: 0; min-width: 0;"
     "  border-radius: 6px; color: #a8a8a6; background: none; box-shadow: none; border: none; }"
     ".st-bar .st-more:hover { color: #ffffff; }"
     /* the session card, where mako shows notifications */
     ".st-card { background: " FRAME_COLOR "; padding: 8px; border-radius: 10px;"
     "  box-shadow: 0 3px 9px rgba(0,0,0,0.55), 0 0 0 1px rgba(255,255,255,0.06); }"
     ".st-note { padding: 10px 12px; }"
-    /* pop-ups: like the card, with a shadow that fits in SHADOW_ROOM */
-    ".st-popup { background: " FRAME_COLOR "; padding: 12px; border-radius: 10px;"
-    "  box-shadow: 0 3px 9px rgba(0,0,0,0.55), 0 0 0 1px rgba(255,255,255,0.06); }"
-    ".st-popup.st-critical { box-shadow: 0 3px 9px rgba(0,0,0,0.55), 0 0 0 1px #c01c28; }"
+    /* the pop-up card: red edged while it holds a critical one */
+    ".st-card.st-critical { box-shadow: 0 3px 9px rgba(0,0,0,0.55), 0 0 0 1px #c01c28; }"
+    ".st-note.st-critical .st-note-summary { color: #f66151; }"
     ".st-low .st-note-summary, .st-low .st-note-body { color: #a8a8a6; }"
     ".st-note-action { padding: 3px 10px; min-height: 0; border-radius: 5px;"
     "  font-family: Sans; font-size: 9pt; color: #eeeeec; background: #4a4a4a; box-shadow: none; }"
@@ -3476,7 +3559,8 @@ static const char *css =
     ".st-card .st-action { padding: 5px 10px; min-height: 0; border-radius: 6px;"
     "  font-family: Sans; font-size: 9.5pt; color: #eeeeec; background: none; box-shadow: none; }"
     ".st-card .st-action:hover { background: #2f6db0; color: #ffffff; }"
-    ".st-about { padding: 5px 12px; font-family: Sans; font-size: 9.5pt; color: #eeeeec; }"
+    ".st-activity { font-size: 6pt; color: #e5a50a; margin: 0 2px 0 0; }"
+    ".st-about { padding: 4px 12px 2px 12px; font-family: Sans; font-size: 8pt; color: #a8a8a6; }"
     ".st-version { color: #7c7c7a; }"
     ".st-card separator { background: #4a4a4a; margin: 4px 6px; min-height: 1px; }"
     ".st-menu { padding: 6px; min-width: 200px; }"
@@ -3594,7 +3678,7 @@ static void build_bar(void)
     g_signal_connect(add, "clicked", G_CALLBACK(on_add_clicked), NULL);
 
     GtkWidget *column = gtk_box_new(GTK_ORIENTATION_VERTICAL, 0);
-    gtk_widget_set_margin_top(column, 2);
+    gtk_widget_set_margin_top(column, 6);
     gtk_box_append(GTK_BOX(column), S.pinned_box);
     gtk_box_append(GTK_BOX(column), S.separator);
     gtk_box_append(GTK_BOX(column), S.tasks_box);
@@ -3715,6 +3799,14 @@ static void act_app_calendar(GSimpleAction *a, GVariant *p, gpointer d)
     calendar_toggle();
 }
 
+static void act_app_dnd(GSimpleAction *a, GVariant *p, gpointer d)
+{
+    (void)a; (void)p; (void)d;
+    P.dnd = !P.dnd;
+    if (P.dnd_check)
+        gtk_widget_set_opacity(P.dnd_check, P.dnd ? 1.0 : 0.0);
+}
+
 int main(int argc, char **argv)
 {
     GtkApplication *app = gtk_application_new(APP_ID, G_APPLICATION_DEFAULT_FLAGS);
@@ -3723,6 +3815,7 @@ int main(int argc, char **argv)
         { .name = "launcher", .activate = act_app_launcher },
         { .name = "session",  .activate = act_app_session },
         { .name = "calendar", .activate = act_app_calendar },
+        { .name = "do-not-disturb", .activate = act_app_dnd },
 #ifdef STACKTASK_TEST
         { .name = "test-menu", .activate = act_test_menu, .parameter_type = "s" },
 #endif
