@@ -1814,28 +1814,24 @@ static GtkWidget *clock_new(void)
 /* ------------------------------------------------------------------ */
 /* Session menu: lock, log out, restart, shut down                    */
 
-/*
- * Inside an Xfce session the session manager does these, so apps can save
- * and the configured lock command runs. Elsewhere: gtklock or swaylock,
- * labwc --exit, and logind.
- */
-typedef void (*Fallback)(void);
-
-static void lock_fallback(void)
+/* gtklock (or swaylock), labwc --exit, and logind */
+static void act_lock(GSimpleAction *a, GVariant *p, gpointer d)
 {
-    char *p;
-    if ((p = g_find_program_in_path("gtklock"))) {
-        g_free(p);
+    (void)a; (void)p; (void)d;
+    char *path;
+    if ((path = g_find_program_in_path("gtklock"))) {
+        g_free(path);
         spawn("gtklock -d");
-    } else if ((p = g_find_program_in_path("swaylock"))) {
-        g_free(p);
+    } else if ((path = g_find_program_in_path("swaylock"))) {
+        g_free(path);
         spawn("swaylock -f");
     } else
         g_warning("lock screen: no screen locker found; install gtklock");
 }
 
-static void logout_fallback(void)
+static void act_logout(GSimpleAction *a, GVariant *p, gpointer d)
 {
+    (void)a; (void)p; (void)d;
     spawn("labwc --exit");
 }
 
@@ -1850,54 +1846,16 @@ static void logind(const char *method)
     g_object_unref(sys);
 }
 
-static void restart_fallback(void)  { logind("Reboot"); }
-static void shutdown_fallback(void) { logind("PowerOff"); }
-
-static void on_xfce_done(GObject *src, GAsyncResult *res, gpointer data)
-{
-    GError *err = NULL;
-    GVariant *ret = g_dbus_connection_call_finish(G_DBUS_CONNECTION(src), res, &err);
-    gboolean ok = ret != NULL;
-    /* Lock answers whether a lock command ran */
-    if (ret && g_variant_is_of_type(ret, G_VARIANT_TYPE("(b)")))
-        g_variant_get(ret, "(b)", &ok);
-    if (ret)
-        g_variant_unref(ret);
-    if (err)
-        g_error_free(err);
-    if (!ok)
-        ((Fallback)data)();
-}
-
-static void xfce_session(const char *method, GVariant *args, Fallback fallback)
-{
-    g_dbus_connection_call(S.bus, "org.xfce.SessionManager", "/org/xfce/SessionManager",
-                           "org.xfce.Session.Manager", method, args, NULL,
-                           G_DBUS_CALL_FLAGS_NO_AUTO_START, -1, NULL, on_xfce_done, fallback);
-}
-
-static void act_lock(GSimpleAction *a, GVariant *p, gpointer d)
-{
-    (void)a; (void)p; (void)d;
-    xfce_session("Lock", NULL, lock_fallback);
-}
-
-static void act_logout(GSimpleAction *a, GVariant *p, gpointer d)
-{
-    (void)a; (void)p; (void)d;
-    xfce_session("Logout", g_variant_new("(bb)", FALSE, TRUE), logout_fallback);
-}
-
 static void act_restart(GSimpleAction *a, GVariant *p, gpointer d)
 {
     (void)a; (void)p; (void)d;
-    xfce_session("Restart", g_variant_new("(b)", TRUE), restart_fallback);
+    logind("Reboot");
 }
 
 static void act_shutdown(GSimpleAction *a, GVariant *p, gpointer d)
 {
     (void)a; (void)p; (void)d;
-    xfce_session("Shutdown", g_variant_new("(b)", TRUE), shutdown_fallback);
+    logind("PowerOff");
 }
 
 /* Three dots in a row, in the same colour as the plus */

@@ -87,10 +87,8 @@ still do); an orange dot on ⋮ says some came in. The card then lists them
 all, however old, until it closes. Do not disturb is off again when
 stacktask starts.
 
-Inside an Xfce session the session actions go through xfce4-session.
-Elsewhere, or when Xfce has no lock command set, locking runs gtklock (or
-swaylock), logging out runs `labwc --exit` and restart / shut down go to
-logind.
+Locking runs gtklock (or swaylock), logging out runs `labwc --exit`, and
+restart and shut down go to logind.
 
 The launcher and the card are also app actions, for key bindings:
 
@@ -109,21 +107,22 @@ The launcher and the card are also app actions, for key bindings:
     make install        # to ~/.local: binary, .desktop file and icon
                         # (PREFIX=/usr/local to change)
 
-To start it with the session, add it to labwc's autostart, e.g.
-`~/.config/xfce4/labwc/autostart` for the Xfce session:
+The Stack session below starts it. To start it with another labwc session,
+add it to that session's autostart:
 
     stacktask &
 
 ## Stack session
 
-`session/` holds a login session that runs labwc with stacktask as the bar,
-without Xfce: its labwc config (`rc.xml`, `environment`, `autostart`, made
-from the Xfce session's) goes in `~/.config/stack/labwc/`, and as root
+`session/` holds a login session that runs labwc with stacktask as the bar:
+its labwc config (`rc.xml`, `environment`, `autostart`) goes in
+`~/.config/stack/labwc/`, and as root
 
     su -c /home/davekok/src/stacktask/session/install.sh
 
 installs `stack-session` and the session file, so "Stack" shows on the login
-screen. The autostart starts stacktask (which also shows notifications),
+screen. The window theme, `session/themes/Stack`, goes in
+`~/.local/share/themes/` (`cp -r session/themes/Stack ~/.local/share/themes/`). The autostart starts stacktask (which also shows notifications),
 swayidle (locks after 15 minutes), swaybg (wallpaper), the polkit agent,
 nm-applet, blueman, pasystray and moolticute.
 `session/dbus/org.freedesktop.Notifications.service`, installed to

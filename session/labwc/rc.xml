@@ -1,43 +1,37 @@
 <?xml version="1.0"?>
 <!--
-  labwc config for the Stack session: the Xfce session's config, with the
-  Xfce tools in the application shortcuts swapped for stacktask, stackterm,
-  stackfolder and gtklock.
+  labwc config for the Stack session.
   Full option list: man labwc-config, man labwc-actions
 -->
 <labwc_config>
 
   <theme>
-    <name>Xfwm4-Default-Dark-hdpi</name>
-    <!-- xfwm4 button_layout "O|SHMC": menu | stick, hide, maximize, close -->
+    <name>Stack</name>
+    <!-- title bar buttons: menu | stick, hide, maximize, close -->
     <titlebar>
       <layout>icon:desk,iconify,max,close</layout>
     </titlebar>
     <cornerRadius>4</cornerRadius>
-    <!-- xfwm4 show_frame_shadow -->
     <dropShadows>yes</dropShadows>
-    <!-- xfwm4 title_font "Sans Bold 9" -->
     <font place="ActiveWindow" name="Sans" size="9" weight="bold"/>
     <font place="InactiveWindow" name="Sans" size="9" weight="bold"/>
   </theme>
 
-  <!-- xfwm4 placement_mode "center" -->
   <placement>
     <policy>center</policy>
   </placement>
 
-  <!-- xfwm4 click_to_focus=true, raise_on_focus=false -->
+  <!-- click to focus, without raising -->
   <focus>
     <followMouse>no</followMouse>
     <raiseOnFocus>no</raiseOnFocus>
   </focus>
 
-  <!-- xfwm4 tile_on_move=true, snap_width=10 -->
+  <!-- tile by dragging to an edge; snap to edges within 10 pixels -->
   <snapping>
     <range>10</range>
   </snapping>
 
-  <!-- xfwm4 workspace_count 4 -->
   <desktops number="4" />
 
   <!-- Quarter-screen regions for the Super+Keypad corner tiling keys -->
@@ -51,7 +45,7 @@
   <keyboard>
     <numlock>on</numlock>
 
-    <!-- ===== Window manager shortcuts (from xfwm4) ===== -->
+    <!-- ===== Window manager shortcuts ===== -->
     <keybind key="A-Tab"><action name="NextWindow" /></keybind>
     <keybind key="A-S-Tab"><action name="PreviousWindow" /></keybind>
     <keybind key="W-Tab"><action name="NextWindow" /></keybind>

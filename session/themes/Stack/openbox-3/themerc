@@ -1,0 +1,41 @@
+# Stack: the labwc theme of the Stack session, matching StackTerm, StackFolder
+# and StackTask (#353535 frames). Its images (1.5x, at 1x logical sizes) come
+# from xfwm4's "Default-hdpi" theme, its colours from Adwaita-dark.
+
+border.width: 4
+padding.width: 0
+padding.height: 0
+
+window.active.border.color: #353535
+window.inactive.border.color: #353535
+window.active.title.bg.color: #353535
+window.inactive.title.bg.color: #353535
+window.active.label.text.color: #eeeeec
+window.inactive.label.text.color: #919190
+window.label.text.justify: center
+
+window.titlebar.padding.width: 0
+window.titlebar.padding.height: 0
+window.button.width: 22
+window.button.height: 29
+window.button.spacing: 0
+window.active.button.unpressed.image.color: #eeeeec
+window.inactive.button.unpressed.image.color: #919190
+
+# Shadows: 30% black on the active window, 20% on others
+window.active.shadow.color: #0000004d
+window.inactive.shadow.color: #00000033
+
+# Menus in Adwaita-dark colours
+menu.items.bg.color: #353535
+menu.items.text.color: #eeeeec
+menu.items.active.bg.color: #15539e
+menu.items.active.text.color: #ffffff
+menu.border.color: #1b1b1b
+menu.separator.color: #1b1b1b
+menu.title.bg.color: #252525
+menu.title.text.color: #eeeeec
+
+osd.bg.color: #353535
+osd.border.color: #1b1b1b
+osd.label.text.color: #eeeeec

@@ -2,3 +2,4 @@ stacktask
 nl.davekok.StackTask.desktop
 *-client-protocol.h
 *-protocol.c
+.idea/
