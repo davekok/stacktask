@@ -31,7 +31,7 @@
 #define APP_ID         "nl.davekok.StackTask"
 #define FRAME_COLOR    "#353535"  /* labwc theme's window.active.title.bg.color */
 #ifndef VERSION
-#define VERSION "0.2.4"   /* normally set by the Makefile */
+#define VERSION "0.2.5"   /* normally set by the Makefile */
 #endif
 #define BAR_WIDTH      46
 #define FLOAT_LEFT     16   /* every floating panel's room right of the bar */
