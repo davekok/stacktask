@@ -2105,13 +2105,14 @@ static struct {
     gboolean   dnd;           /* do not disturb: no pop-ups, a dot on ⋮ instead */
     GtkWidget *dot;           /* on ⋮ while there are missed notifications */
     GtkWidget *dnd_check;
+    GtkWidget *icons;         /* lock, log out, restart, shut down */
     GList     *popups;        /* Note* shown as pop-ups, oldest first */
     guint32    next_id;
     GtkWindow *popwin;
     GtkWidget *popbox;        /* the pop-ups, newest first, in */
     GtkWidget *popcard;       /* one card like the ⋮ card's */
     GtkWindow *win;           /* the ⋮ card */
-    GtkWidget *card, *notes_inset, *notes_box;
+    GtkWidget *card, *notes_inset, *notes_box, *notes_empty;
     guint      tick;
 } P;
 
@@ -2592,7 +2593,7 @@ static void session_render_notes(void)
     gint64 now = g_get_real_time();
     for (GList *l = P.notes.tail; l; l = l->prev)
         gtk_box_append(GTK_BOX(P.notes_box), note_widget(l->data, FALSE, now));
-    gtk_widget_set_visible(P.notes_inset, !g_queue_is_empty(&P.notes));
+    gtk_widget_set_visible(P.notes_empty, g_queue_is_empty(&P.notes));
 }
 
 static gboolean session_tick(gpointer data)
@@ -2620,6 +2621,121 @@ static void session_hide(void)
 
 static void act_app_dnd(GSimpleAction *a, GVariant *p, gpointer d);
 
+/* ------------------------------------------------------------------ */
+/* Session icons: lock, log out, restart, shut down, at the bottom of  */
+/* the launcher and of the ⋮ card                                      */
+
+/*
+ * A one-colour icon that follows the CSS colour. Taken from Adwaita: the
+ * desktop's theme may only have full-colour ones, which GTK falls back to.
+ */
+static GtkWidget *symbolic_image(const char *icon)
+{
+    static GtkIconTheme *adwaita;
+    if (!adwaita)
+        adwaita = g_object_new(GTK_TYPE_ICON_THEME, "display", gdk_display_get_default(),
+                               "theme-name", "Adwaita", NULL);
+    if (!gtk_icon_theme_has_icon(adwaita, icon))
+        return gtk_image_new_from_icon_name(icon);
+    /* scale 2: sharp on HiDPI, scaled down on the rest */
+    GtkIconPaintable *p = gtk_icon_theme_lookup_icon(adwaita, icon, NULL, 16, 2,
+                                                     GTK_TEXT_DIR_NONE,
+                                                     GTK_ICON_LOOKUP_FORCE_SYMBOLIC);
+    GtkWidget *image = gtk_image_new_from_paintable(GDK_PAINTABLE(p));
+    gtk_image_set_pixel_size(GTK_IMAGE(image), 16);
+    g_object_unref(p);
+    return image;
+}
+
+static GtkWidget *icon_button(const char *icon)
+{
+    GtkWidget *b = gtk_button_new();
+    gtk_button_set_child(GTK_BUTTON(b), symbolic_image(icon));
+    gtk_widget_add_css_class(b, "st-icon-btn");
+    gtk_widget_set_focusable(b, FALSE);
+    return b;
+}
+
+/*
+ * No tooltips, as in stackterm's title bar: hovering an icon shows its
+ * name in the row's hint label, left of the icons.
+ */
+static void on_hint_enter(GtkEventControllerMotion *c, double x, double y, gpointer label)
+{
+    (void)x; (void)y;
+    GtkWidget *w = gtk_event_controller_get_widget(GTK_EVENT_CONTROLLER(c));
+    gtk_label_set_text(GTK_LABEL(label), g_object_get_data(G_OBJECT(w), "st-hint"));
+    gtk_widget_set_visible(label, TRUE);
+}
+
+static void on_hint_leave(GtkEventControllerMotion *c, gpointer label)
+{
+    GtkWidget *w = gtk_event_controller_get_widget(GTK_EVENT_CONTROLLER(c));
+    if (strcmp(gtk_label_get_text(GTK_LABEL(label)), g_object_get_data(G_OBJECT(w), "st-hint")) == 0)
+        gtk_widget_set_visible(label, FALSE);
+}
+
+/* text must live as long as the button (a literal) */
+static void hint_attach(GtkWidget *b, GtkWidget *label, const char *text)
+{
+    g_object_set_data(G_OBJECT(b), "st-hint", (gpointer)text);
+    GtkEventController *motion = gtk_event_controller_motion_new();
+    g_signal_connect(motion, "enter", G_CALLBACK(on_hint_enter), label);
+    g_signal_connect(motion, "leave", G_CALLBACK(on_hint_leave), label);
+    gtk_widget_add_controller(b, motion);
+}
+
+static void on_session_icon(GtkButton *b, gpointer which)
+{
+    (void)b;
+    hide_floating();
+    switch (GPOINTER_TO_INT(which)) {
+    case ACT_LOCK:     act_lock(NULL, NULL, NULL);     break;
+    case ACT_LOGOUT:   act_logout(NULL, NULL, NULL);   break;
+    case ACT_RESTART:  act_restart(NULL, NULL, NULL);  break;
+    case ACT_SHUTDOWN: act_shutdown(NULL, NULL, NULL); break;
+    }
+}
+
+static GtkWidget *session_icon(GtkWidget *label, const char *icon, const char *text, int which)
+{
+    GtkWidget *b = icon_button(icon);
+    hint_attach(b, label, text);
+    g_signal_connect(b, "clicked", G_CALLBACK(on_session_icon), GINT_TO_POINTER(which));
+    return b;
+}
+
+/* Right aligned: the hint, an info icon that only tells name and version,
+ * and the session icons, shut down in red */
+static GtkWidget *session_icons(void)
+{
+    GtkWidget *row = gtk_box_new(GTK_ORIENTATION_HORIZONTAL, 2);
+    gtk_widget_set_halign(row, GTK_ALIGN_END);
+    GtkWidget *hint = gtk_label_new("");
+    gtk_widget_add_css_class(hint, "st-hint");
+    gtk_widget_set_margin_end(hint, 6);
+    gtk_widget_set_visible(hint, FALSE);
+    g_object_set_data(G_OBJECT(row), "st-hint-label", hint);
+    gtk_box_append(GTK_BOX(row), hint);
+    GtkWidget *info = icon_button("help-about-symbolic");
+    gtk_widget_add_css_class(info, "st-info");
+    hint_attach(info, hint, "StackTask " VERSION);
+    gtk_box_append(GTK_BOX(row), info);
+    gtk_box_append(GTK_BOX(row), session_icon(hint, "system-lock-screen-symbolic", "Lock screen", ACT_LOCK));
+    gtk_box_append(GTK_BOX(row), session_icon(hint, "system-log-out-symbolic", "Log out", ACT_LOGOUT));
+    gtk_box_append(GTK_BOX(row), session_icon(hint, "system-reboot-symbolic", "Restart", ACT_RESTART));
+    GtkWidget *off = session_icon(hint, "system-shutdown-symbolic", "Shut down", ACT_SHUTDOWN);
+    gtk_widget_add_css_class(off, "st-danger");
+    gtk_box_append(GTK_BOX(row), off);
+    return row;
+}
+
+/* Opening a panel: no hint left over from the last time */
+static void session_icons_reset(GtkWidget *row)
+{
+    gtk_widget_set_visible(g_object_get_data(G_OBJECT(row), "st-hint-label"), FALSE);
+}
+
 static void on_dnd_clicked(GtkButton *b, gpointer data)
 {
     (void)b; (void)data;
@@ -2643,29 +2759,6 @@ static GtkWidget *dnd_button(void)
     gtk_widget_add_css_class(b, "st-action");
     gtk_widget_set_focusable(b, FALSE);
     g_signal_connect(b, "clicked", G_CALLBACK(on_dnd_clicked), NULL);
-    return b;
-}
-
-static void on_session_action(GtkButton *b, gpointer which)
-{
-    (void)b;
-    session_hide();
-    switch (GPOINTER_TO_INT(which)) {
-    case ACT_LOCK:     act_lock(NULL, NULL, NULL);     break;
-    case ACT_LOGOUT:   act_logout(NULL, NULL, NULL);   break;
-    case ACT_RESTART:  act_restart(NULL, NULL, NULL);  break;
-    case ACT_SHUTDOWN: act_shutdown(NULL, NULL, NULL); break;
-    }
-}
-
-static GtkWidget *action_button(const char *label, int which)
-{
-    GtkWidget *b = gtk_button_new_with_label(label);
-    gtk_widget_add_css_class(b, "flat");
-    gtk_widget_add_css_class(b, "st-action");
-    gtk_widget_set_focusable(b, FALSE);
-    gtk_label_set_xalign(GTK_LABEL(gtk_button_get_child(GTK_BUTTON(b))), 0);
-    g_signal_connect(b, "clicked", G_CALLBACK(on_session_action), GINT_TO_POINTER(which));
     return b;
 }
 
@@ -2709,28 +2802,16 @@ static void session_build(void)
     gtk_widget_add_css_class(P.notes_inset, "st-notes");
     gtk_widget_set_overflow(P.notes_inset, GTK_OVERFLOW_HIDDEN);
     gtk_box_append(GTK_BOX(P.notes_inset), P.notes_box);
+    /* the inset stays when there are none, saying so */
+    P.notes_empty = gtk_label_new("No recent notifications");
+    gtk_widget_add_css_class(P.notes_empty, "st-notes-empty");
+    gtk_box_append(GTK_BOX(P.notes_inset), P.notes_empty);
 
     GtkWidget *actions = gtk_box_new(GTK_ORIENTATION_VERTICAL, 0);
     gtk_box_append(GTK_BOX(actions), dnd_button());
     gtk_box_append(GTK_BOX(actions), gtk_separator_new(GTK_ORIENTATION_HORIZONTAL));
-    gtk_box_append(GTK_BOX(actions), action_button("Lock screen", ACT_LOCK));
-    gtk_box_append(GTK_BOX(actions), action_button("Log out", ACT_LOGOUT));
-    gtk_box_append(GTK_BOX(actions), gtk_separator_new(GTK_ORIENTATION_HORIZONTAL));
-    gtk_box_append(GTK_BOX(actions), action_button("Restart", ACT_RESTART));
-    gtk_box_append(GTK_BOX(actions), action_button("Shut down", ACT_SHUTDOWN));
-    gtk_box_append(GTK_BOX(actions), gtk_separator_new(GTK_ORIENTATION_HORIZONTAL));
-
-    /* last: who we are */
-    GtkWidget *about = gtk_box_new(GTK_ORIENTATION_HORIZONTAL, 8);
-    gtk_widget_add_css_class(about, "st-about");
-    GtkWidget *name = gtk_label_new("StackTask");
-    gtk_label_set_xalign(GTK_LABEL(name), 0);
-    gtk_widget_set_hexpand(name, TRUE);
-    GtkWidget *version = gtk_label_new(VERSION);
-    gtk_widget_add_css_class(version, "st-version");
-    gtk_box_append(GTK_BOX(about), name);
-    gtk_box_append(GTK_BOX(about), version);
-    gtk_box_append(GTK_BOX(actions), about);
+    P.icons = session_icons();
+    gtk_box_append(GTK_BOX(actions), P.icons);
 
     P.card = gtk_box_new(GTK_ORIENTATION_VERTICAL, 8);
     gtk_widget_add_css_class(P.card, "st-card");
@@ -2774,6 +2855,7 @@ static void session_toggle(void)
     if (!P.win)
         session_build();
     overlay_on_monitor(P.win);
+    session_icons_reset(P.icons);
     session_render_notes();
     panel_present(P.win);
     popwin_update();
@@ -2979,8 +3061,12 @@ enum { TILE_APP, TILE_CAT, TILE_SUB };
 static struct {
     GtkWindow *win;
     GtkWidget *panel, *search, *side1, *side2, *list1, *list2, *flow;
+    GtkWidget *search_row, *all_btn, *grid_scroll, *all_scroll, *all_list, *bottom;
+    guint      all_n;     /* apps in the all-apps list so far */
+    gboolean   on_all_btn; /* the pointer is over the all-apps toggle */
     GPtrArray *apps;      /* GAppInfo*, sorted by name */
     gboolean   dirty;
+    gboolean   all;       /* all apps as a list, not the categories */
     int        cat;       /* -1: the category grid */
     char      *sub;
     guint      render_id;
@@ -3192,6 +3278,33 @@ static GtkWidget *side_row(GIcon *icon, const char *label)
     return row;
 }
 
+/* An app in the all-apps list: the icons on the outer edges, left in the
+ * left column and right in the right one, the names between them */
+static void add_app_row(GAppInfo *info)
+{
+    GIcon *icon = g_app_info_get_icon(info);
+    GIcon *fallback = icon ? NULL : g_themed_icon_new("application-x-executable");
+    GtkWidget *box = gtk_box_new(GTK_ORIENTATION_HORIZONTAL, 10);
+    GtkWidget *image = gtk_image_new_from_gicon(icon ? icon : fallback);
+    gtk_image_set_pixel_size(GTK_IMAGE(image), ICON_SIZE);
+    GtkWidget *text = gtk_label_new(g_app_info_get_display_name(info));
+    gtk_label_set_ellipsize(GTK_LABEL(text), PANGO_ELLIPSIZE_END);
+    /* the name centred in the room between the icon and the outer edge */
+    gtk_label_set_xalign(GTK_LABEL(text), 0.5);
+    gtk_widget_set_hexpand(text, TRUE);
+    if (L.all_n++ % 2 == 0) {
+        gtk_box_append(GTK_BOX(box), image);
+        gtk_box_append(GTK_BOX(box), text);
+    } else {
+        gtk_box_append(GTK_BOX(box), text);
+        gtk_box_append(GTK_BOX(box), image);
+    }
+    g_object_set_data_full(G_OBJECT(box), "app", g_object_ref(info), g_object_unref);
+    gtk_flow_box_append(GTK_FLOW_BOX(L.all_list), box);
+    if (fallback)
+        g_object_unref(fallback);
+}
+
 static gboolean app_matches(GAppInfo *info, const char *q)
 {
     const char *fields[] = {
@@ -3261,22 +3374,52 @@ static gboolean launcher_render(gpointer data)
     gtk_flow_box_remove_all(GTK_FLOW_BOX(L.flow));
     gtk_list_box_remove_all(GTK_LIST_BOX(L.list1));
     gtk_list_box_remove_all(GTK_LIST_BOX(L.list2));
+    gtk_flow_box_remove_all(GTK_FLOW_BOX(L.all_list));
+    L.all_n = 0;
 
     const char *text = gtk_editable_get_text(GTK_EDITABLE(L.search));
     gboolean searching = text && *text;
-    gtk_widget_set_visible(L.side1, !searching && L.cat >= 0);
-    gtk_widget_set_visible(L.side2, !searching && L.cat >= 0 && L.sub);
+    gtk_widget_set_visible(L.side1, !L.all && !searching && L.cat >= 0);
+    gtk_widget_set_visible(L.side2, !L.all && !searching && L.cat >= 0 && L.sub);
+    gtk_widget_set_visible(L.grid_scroll, !L.all);
+    gtk_widget_set_visible(L.all_scroll, L.all);
 
-    if (searching) {
-        char *q = g_utf8_casefold(text, -1);
+    if (L.all) {
+        /* the whole launcher no taller than a quarter of the screen */
+        int screen = gtk_widget_get_height(GTK_WIDGET(S.bar)), h, chrome = 2 * PANEL_PAD + 2 * 6;
+        gtk_widget_measure(L.search_row, GTK_ORIENTATION_VERTICAL, -1, NULL, &h, NULL, NULL);
+        chrome += h;
+        gtk_widget_measure(L.bottom, GTK_ORIENTATION_VERTICAL, -1, NULL, &h, NULL, NULL);
+        chrome += h;
+        gtk_scrolled_window_set_max_content_height(GTK_SCROLLED_WINDOW(L.all_scroll),
+            screen > 0 ? MAX(screen / 4 - chrome, 2 * ICON_SIZE) : MAX_CONTENT_HEIGHT);
+    }
+
+    if (searching || L.all) {
+        char *q = searching ? g_utf8_casefold(text, -1) : NULL;
+        GPtrArray *found = g_ptr_array_new();
         /* names starting with the text first */
-        for (int pass = 0; pass < 2; pass++)
+        for (int pass = 0; pass < (q ? 2 : 1); pass++)
             for (guint i = 0; i < L.apps->len; i++) {
                 GAppInfo *info = g_ptr_array_index(L.apps, i);
-                if (app_matches(info, q) && name_starts(info, q) == (pass == 0))
-                    add_app_tile(info);
+                if (!q || (app_matches(info, q) && name_starts(info, q) == (pass == 0)))
+                    g_ptr_array_add(found, info);
             }
         g_free(q);
+        if (L.all) {
+            /* top down: the first half in the left column, the rest in the
+             * right; the flow box fills row by row */
+            guint half = (found->len + 1) / 2;
+            for (guint r = 0; r < half; r++) {
+                add_app_row(g_ptr_array_index(found, r));
+                if (r + half < found->len)
+                    add_app_row(g_ptr_array_index(found, r + half));
+            }
+        } else {
+            for (guint i = 0; i < found->len; i++)
+                add_app_tile(g_ptr_array_index(found, i));
+        }
+        g_ptr_array_free(found, TRUE);
     } else if (L.cat < 0) {
         for (guint ci = 0; ci < N_CATS; ci++)
             for (guint i = 0; i < L.apps->len; i++)
@@ -3366,11 +3509,25 @@ static void launcher_go(int cat, const char *sub)
     launcher_render_later();
 }
 
+static void all_btn_hint(void);
+
+static void launcher_set_all(gboolean all)
+{
+    L.all = all;
+    if (all)
+        gtk_widget_add_css_class(L.all_btn, "st-active");
+    else
+        gtk_widget_remove_css_class(L.all_btn, "st-active");
+    launcher_render_later();
+}
+
 static void launcher_back(void)
 {
     const char *text = gtk_editable_get_text(GTK_EDITABLE(L.search));
     if (text && *text)
         gtk_editable_set_text(GTK_EDITABLE(L.search), "");
+    else if (L.all)
+        launcher_set_all(FALSE);
     else if (L.sub)
         launcher_go(L.cat, NULL);
     else if (L.cat >= 0)
@@ -3425,19 +3582,9 @@ static void act_tile_pin(GSimpleAction *a, GVariant *p, gpointer info)
     pins_set(info, !pinned);
 }
 
-/* Right-click on an app tile: pin or unpin it */
-static void on_flow_pressed(GtkGestureClick *g, int n, double x, double y, gpointer data)
+/* Right-click on an app tile or row: pin or unpin it */
+static void app_menu(GtkWidget *t, GAppInfo *info)
 {
-    (void)n; (void)data;
-    GtkFlowBoxChild *child = gtk_flow_box_get_child_at_pos(GTK_FLOW_BOX(L.flow), x, y);
-    if (!child)
-        return;
-    GtkWidget *t = gtk_flow_box_child_get_child(child);
-    GAppInfo *info = g_object_get_data(G_OBJECT(t), "app");
-    if (!info)
-        return;
-    gtk_gesture_set_state(GTK_GESTURE(g), GTK_EVENT_SEQUENCE_CLAIMED);
-
     char *id = strip_desktop(g_app_info_get_id(info));
     GMenu *menu = g_menu_new();
     g_menu_append(menu, pins_contains(id) ? "Unpin from bar" : "Pin to bar", "tile.pin");
@@ -3451,6 +3598,66 @@ static void on_flow_pressed(GtkGestureClick *g, int n, double x, double y, gpoin
     popup_menu(t, G_MENU_MODEL(menu), "tile", G_ACTION_GROUP(group));
     g_object_unref(group);
     g_object_unref(menu);
+}
+
+static void on_flow_pressed(GtkGestureClick *g, int n, double x, double y, gpointer data)
+{
+    (void)n; (void)data;
+    GtkFlowBoxChild *child = gtk_flow_box_get_child_at_pos(GTK_FLOW_BOX(L.flow), x, y);
+    if (!child)
+        return;
+    GtkWidget *t = gtk_flow_box_child_get_child(child);
+    GAppInfo *info = g_object_get_data(G_OBJECT(t), "app");
+    if (!info)
+        return;
+    gtk_gesture_set_state(GTK_GESTURE(g), GTK_EVENT_SEQUENCE_CLAIMED);
+    app_menu(t, info);
+}
+
+static void on_all_pressed(GtkGestureClick *g, int n, double x, double y, gpointer data)
+{
+    (void)n; (void)data;
+    GtkFlowBoxChild *child = gtk_flow_box_get_child_at_pos(GTK_FLOW_BOX(L.all_list), x, y);
+    if (!child)
+        return;
+    gtk_gesture_set_state(GTK_GESTURE(g), GTK_EVENT_SEQUENCE_CLAIMED);
+    GtkWidget *box = gtk_flow_box_child_get_child(child);
+    app_menu(box, g_object_get_data(G_OBJECT(box), "app"));
+}
+
+static void on_all_activated(GtkFlowBox *flow, GtkFlowBoxChild *child, gpointer data)
+{
+    (void)flow; (void)data;
+    launcher_launch(g_object_get_data(G_OBJECT(gtk_flow_box_child_get_child(child)), "app"));
+}
+
+static void on_all_clicked(GtkButton *b, gpointer data)
+{
+    (void)b; (void)data;
+    launcher_set_all(!L.all);
+    all_btn_hint();
+    gtk_widget_grab_focus(L.search);
+}
+
+/* The all-apps toggle says what it does in the search field's placeholder */
+static void all_btn_hint(void)
+{
+    gtk_search_entry_set_placeholder_text(GTK_SEARCH_ENTRY(L.search),
+        !L.on_all_btn ? "Search apps" : L.all ? "Show categories" : "Show all apps");
+}
+
+static void on_all_btn_enter(GtkEventControllerMotion *c, double x, double y, gpointer data)
+{
+    (void)c; (void)x; (void)y; (void)data;
+    L.on_all_btn = TRUE;
+    all_btn_hint();
+}
+
+static void on_all_btn_leave(GtkEventControllerMotion *c, gpointer data)
+{
+    (void)c; (void)data;
+    L.on_all_btn = FALSE;
+    all_btn_hint();
 }
 
 static void on_search_changed(GtkSearchEntry *e, gpointer data)
@@ -3470,6 +3677,12 @@ static void on_search_activate(GtkSearchEntry *e, gpointer data)
     const char *text = gtk_editable_get_text(GTK_EDITABLE(L.search));
     if (!text || !*text)
         return;
+    if (L.all) {
+        GtkFlowBoxChild *child = gtk_flow_box_get_child_at_index(GTK_FLOW_BOX(L.all_list), 0);
+        if (child)
+            launcher_launch(g_object_get_data(G_OBJECT(gtk_flow_box_child_get_child(child)), "app"));
+        return;
+    }
     GtkFlowBoxChild *first = gtk_flow_box_get_child_at_index(GTK_FLOW_BOX(L.flow), 0);
     if (first)
         launcher_launch(g_object_get_data(G_OBJECT(gtk_flow_box_child_get_child(first)), "app"));
@@ -3590,7 +3803,7 @@ static void launcher_build(void)
     g_signal_connect(right, "pressed", G_CALLBACK(on_flow_pressed), NULL);
     gtk_widget_add_controller(L.flow, GTK_EVENT_CONTROLLER(right));
 
-    GtkWidget *grid_scroll = gtk_scrolled_window_new();
+    GtkWidget *grid_scroll = L.grid_scroll = gtk_scrolled_window_new();
     gtk_scrolled_window_set_policy(GTK_SCROLLED_WINDOW(grid_scroll), GTK_POLICY_NEVER,
                                    GTK_POLICY_AUTOMATIC);
     gtk_scrolled_window_set_propagate_natural_width(GTK_SCROLLED_WINDOW(grid_scroll), TRUE);
@@ -3601,6 +3814,29 @@ static void launcher_build(void)
     /* five tiles wide, also when a search finds nothing */
     gtk_widget_set_size_request(grid_scroll, GRID_WIDTH, -1);
 
+    /* all apps, a list of icons and names in two columns */
+    L.all_list = gtk_flow_box_new();
+    gtk_flow_box_set_selection_mode(GTK_FLOW_BOX(L.all_list), GTK_SELECTION_NONE);
+    gtk_flow_box_set_activate_on_single_click(GTK_FLOW_BOX(L.all_list), TRUE);
+    gtk_flow_box_set_homogeneous(GTK_FLOW_BOX(L.all_list), TRUE);
+    gtk_flow_box_set_min_children_per_line(GTK_FLOW_BOX(L.all_list), 2);
+    gtk_flow_box_set_max_children_per_line(GTK_FLOW_BOX(L.all_list), 2);
+    gtk_flow_box_set_column_spacing(GTK_FLOW_BOX(L.all_list), 4);
+    gtk_widget_set_valign(L.all_list, GTK_ALIGN_START);
+    g_signal_connect(L.all_list, "child-activated", G_CALLBACK(on_all_activated), NULL);
+    GtkGesture *all_right = gtk_gesture_click_new();
+    gtk_gesture_single_set_button(GTK_GESTURE_SINGLE(all_right), GDK_BUTTON_SECONDARY);
+    g_signal_connect(all_right, "pressed", G_CALLBACK(on_all_pressed), NULL);
+    gtk_widget_add_controller(L.all_list, GTK_EVENT_CONTROLLER(all_right));
+    L.all_scroll = gtk_scrolled_window_new();
+    gtk_scrolled_window_set_policy(GTK_SCROLLED_WINDOW(L.all_scroll), GTK_POLICY_NEVER,
+                                   GTK_POLICY_AUTOMATIC);
+    gtk_scrolled_window_set_propagate_natural_height(GTK_SCROLLED_WINDOW(L.all_scroll), TRUE);
+    gtk_scrolled_window_set_child(GTK_SCROLLED_WINDOW(L.all_scroll), L.all_list);
+    gtk_widget_set_size_request(L.all_scroll, GRID_WIDTH, -1);
+    gtk_widget_add_css_class(L.all_scroll, "st-all");
+    gtk_widget_set_visible(L.all_scroll, FALSE);
+
     L.side1 = side_new(&L.list1, G_CALLBACK(on_side1_activated), FALSE);
     L.side2 = side_new(&L.list2, G_CALLBACK(on_side2_activated), TRUE);
 
@@ -3610,13 +3846,30 @@ static void launcher_build(void)
     gtk_box_append(GTK_BOX(inset), L.side1);
     gtk_box_append(GTK_BOX(inset), L.side2);
     gtk_box_append(GTK_BOX(inset), grid_scroll);
+    gtk_box_append(GTK_BOX(inset), L.all_scroll);
+
+    /* the search field, and right of it the all-apps toggle */
+    L.search_row = gtk_box_new(GTK_ORIENTATION_HORIZONTAL, 6);
+    gtk_widget_set_hexpand(L.search, TRUE);
+    gtk_box_append(GTK_BOX(L.search_row), L.search);
+    L.all_btn = icon_button("view-list-symbolic");
+    GtkEventController *all_motion = gtk_event_controller_motion_new();
+    g_signal_connect(all_motion, "enter", G_CALLBACK(on_all_btn_enter), NULL);
+    g_signal_connect(all_motion, "leave", G_CALLBACK(on_all_btn_leave), NULL);
+    gtk_widget_add_controller(L.all_btn, all_motion);
+    g_signal_connect(L.all_btn, "clicked", G_CALLBACK(on_all_clicked), NULL);
+    gtk_box_append(GTK_BOX(L.search_row), L.all_btn);
+
+    /* lock, log out, restart and shut down, at the bottom right */
+    L.bottom = session_icons();
 
     GtkWidget *panel = L.panel = gtk_box_new(GTK_ORIENTATION_VERTICAL, 6);
     gtk_widget_add_css_class(panel, "st-panel");
     gtk_widget_set_halign(panel, GTK_ALIGN_START);
     gtk_widget_set_valign(panel, GTK_ALIGN_START);
-    gtk_box_append(GTK_BOX(panel), L.search);
+    gtk_box_append(GTK_BOX(panel), L.search_row);
     gtk_box_append(GTK_BOX(panel), inset);
+    gtk_box_append(GTK_BOX(panel), L.bottom);
     GtkGesture *back = gtk_gesture_click_new();
     gtk_gesture_single_set_button(GTK_GESTURE_SINGLE(back), 8);  /* mouse back */
     g_signal_connect(back, "pressed", G_CALLBACK(on_back_button), NULL);
@@ -3650,6 +3903,11 @@ static void launcher_show(void)
         launcher_load();
     L.cat = -1;
     g_clear_pointer(&L.sub, g_free);
+    L.all = FALSE;
+    gtk_widget_remove_css_class(L.all_btn, "st-active");
+    L.on_all_btn = FALSE;
+    all_btn_hint();
+    session_icons_reset(L.bottom);
     gtk_editable_set_text(GTK_EDITABLE(L.search), "");
     if (L.render_id) {
         g_source_remove(L.render_id);
@@ -3731,13 +3989,12 @@ static const char *css =
     ".st-note + .st-note { border-top: 1px solid #1c1c1c; }"
     ".st-note-summary { font-family: Sans; font-size: 9.5pt; font-weight: bold; color: #eeeeec; }"
     ".st-note-body { font-family: Sans; font-size: 9.5pt; color: #c8c8c6; }"
+    ".st-notes-empty { font-family: Sans; font-size: 9.5pt; color: #7c7c7a; padding: 18px 12px; }"
     ".st-note-age { font-family: Sans; font-size: 8pt; color: #8a8a88; }"
     ".st-card .st-action { padding: 5px 10px; min-height: 0; border-radius: 6px;"
     "  font-family: Sans; font-size: 9.5pt; color: #eeeeec; background: none; box-shadow: none; }"
     ".st-card .st-action:hover { background: #2f6db0; color: #ffffff; }"
     ".st-activity { font-size: 6pt; color: #e5a50a; margin: 0 2px 0 0; }"
-    ".st-about { padding: 4px 12px 2px 12px; font-family: Sans; font-size: 8pt; color: #a8a8a6; }"
-    ".st-version { color: #7c7c7a; }"
     ".st-card separator { background: #4a4a4a; margin: 4px 6px; min-height: 1px; }"
     ".st-menu { padding: 6px; min-width: 200px; }"
     ".st-card .st-menu-back { color: #a8a8a6; }"
@@ -3787,7 +4044,22 @@ static const char *css =
     ".st-grid flowboxchild:hover { background: #161616; }"
     ".st-grid flowboxchild:focus-visible { background: #1e2a3a; }"
     ".st-tile { padding: 10px 4px 8px; }"
-    ".st-tile-label { color: #d8d8d6; font-size: 9pt; }";
+    ".st-tile-label { color: #d8d8d6; font-size: 9pt; }"
+    /* frameless icons: the all-apps toggle and the session actions */
+    ".st-icon-btn { padding: 4px; min-height: 0; min-width: 0;"
+    "  background: none; box-shadow: none; border: none; outline: none; }"
+    ".st-icon-btn { color: #7c7c7a; }"
+    ".st-icon-btn:hover { color: #b8b8b6; }"
+    ".st-icon-btn.st-danger { color: #c01c28; }"
+    ".st-icon-btn.st-danger:hover { color: #e01b24; }"
+    ".st-icon-btn.st-info, .st-icon-btn.st-info:hover { color: #3584e4; }"
+    ".st-icon-btn.st-active { color: #78aeed; }"
+    ".st-hint { font-family: Sans; font-size: 9pt; color: #a8a8a6; }"
+    ".st-all flowbox { background: transparent; padding: 6px; }"
+    ".st-all flowboxchild { padding: 4px 8px; border-radius: 6px; color: #d8d8d6; font-size: 9.5pt;"
+    "  min-height: 0; outline: none; }"
+    ".st-all flowboxchild:hover { background: #161616; }"
+    ".st-all flowboxchild:focus-visible { background: #1e2a3a; }";
 
 static void on_monitors_changed(GListModel *m, guint pos, guint removed, guint added, gpointer d)
 {

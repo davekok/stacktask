@@ -51,8 +51,18 @@ them in subcategories (Text editors, IDEs, ...) that at least two apps
 share, and clicking one adds a second side panel. Typing searches name, generic name,
 keywords and command; Enter starts the first match.
 
-Escape (or the mouse's back button) clears the search or goes back a level,
-and closes the launcher at the top. A click beside it closes it too.
+The list icon right of the search field shows all apps instead, in two
+columns read top down, icons on the outer edges; the launcher then stays
+within a quarter of the screen's height and the list scrolls. Typing
+filters it.
+
+At the bottom right are the session icons, as on the ⋮ card: a blue info
+icon that only shows the name and version, Lock screen, Log out, Restart
+and Shut down (red). Hovering an icon names it beside the icons, in place
+of a tooltip.
+
+Escape (or the mouse's back button) clears the search, leaves the all-apps
+list or goes back a level, and closes the launcher at the top. A click beside it closes it too.
 Right-click an app for Pin to bar / Unpin from bar.
 
 Running `stacktask` again toggles the launcher, so a key binding in labwc's
@@ -78,9 +88,9 @@ title and the card edged in red, until clicked. A click runs the app's default a
 if it has one and dismisses the pop-up; other actions show as buttons.
 
 ⋮ opens a floating card in the same place, over the pop-ups: the
-notifications of the last minute, newest first with their age, then Do not
-disturb, Lock screen, Log out, Restart and Shut down, and last the name and
-version. Escape or a click beside the card closes it.
+notifications of the last minute, newest first with their age ("No recent
+notifications" when there are none), then Do not disturb and the session
+icons of the launcher. Escape or a click beside the card closes it.
 
 With Do not disturb checked, notifications do not pop up (critical ones
 still do); an orange dot on ⋮ says some came in. The card then lists them
