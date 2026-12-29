@@ -2,7 +2,7 @@
 PKGS    = gtk4-layer-shell-0 gtk4 gtk4-wayland gio-unix-2.0 wayland-client
 PREFIX ?= $(HOME)/.local
 APP_ID  = nl.davekok.StackTask
-VERSION = 0.2.5
+VERSION = 0.2.6
 # fixed sizes that also get the icon: some programs (mako) only look there
 ICON_SIZES = 16 24 32 48
 
@@ -11,9 +11,11 @@ GEN     = $(PROTO)-client-protocol.h $(PROTO)-protocol.c
 
 CFLAGS ?= -O2 -g
 CFLAGS += -Wall -Wextra -DVERSION=\"$(VERSION)\" -I. $(shell pkg-config --cflags $(PKGS))
+# the Stack theme client dlopen()s libstacktheme: dlopen is in libc since
+# glibc 2.34, older systems need LDLIBS=-ldl
 LDLIBS += $(shell pkg-config --libs $(PKGS)) -lm
 
-stacktask: main.c $(GEN) Makefile
+stacktask: main.c $(GEN) client/stack-theme-client.h client/stack-theme-defaults.h Makefile
 	$(CC) $(CPPFLAGS) $(CFLAGS) -o $@ main.c $(PROTO)-protocol.c $(LDFLAGS) $(LDLIBS)
 
 $(PROTO)-client-protocol.h: protocols/$(PROTO).xml

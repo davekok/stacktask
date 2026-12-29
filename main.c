@@ -10,7 +10,7 @@
  * any later version. See LICENSE.
  *
  * A layer-shell bar docked on the left edge of the first monitor. From the
- * top: the pinned apps (~/.config/stacktask/pinned, one desktop file ID per
+ * top: the pinned apps (~/.stack/stacktask/pinned, one desktop file ID per
  * line), the other running apps, and a + that opens the launcher. At the
  * bottom: the tray (StatusNotifierItem), the clock and a menu with lock, log
  * out, restart and shut down.
@@ -22,16 +22,18 @@
 #include <gtk/gtk.h>
 #include <gdk/wayland/gdkwayland.h>
 #include <gio/gdesktopappinfo.h>
+#include <glib/gstdio.h>
 #include <gtk4-layer-shell.h>
 #include <wayland-client.h>
+#include <errno.h>
 #include <string.h>
 #include <unistd.h>
 #include "wlr-foreign-toplevel-management-unstable-v1-client-protocol.h"
+#include "client/stack-theme-client.h"
 
 #define APP_ID         "nl.davekok.StackTask"
-#define FRAME_COLOR    "#353535"  /* labwc theme's window.active.title.bg.color */
 #ifndef VERSION
-#define VERSION "0.2.5"   /* normally set by the Makefile */
+#define VERSION "0.2.6"   /* normally set by the Makefile */
 #endif
 #define BAR_WIDTH      46
 #define FLOAT_LEFT     16   /* every floating panel's room right of the bar */
@@ -759,9 +761,31 @@ static GAppInfo *resolve_app_id(const char *app_id)
 /* Pinned file                                                        */
 
 /*
- * ~/.config/stacktask/pinned: one desktop file ID (without .desktop) per
+ * ~/.stack/stacktask/pinned: one desktop file ID (without .desktop) per
  * line, every line ended by a newline. No comments, no empty lines.
  */
+/* ~/.stack/stacktask/pinned, made once from ~/.config/stacktask/pinned: if
+ * only the old one exists, it moves (both are in the home: one rename) */
+static char *pins_path(void)
+{
+    char *stack = g_build_filename(g_get_home_dir(), ".stack", NULL);
+    char *dir = g_build_filename(stack, "stacktask", NULL);
+    char *path = g_build_filename(dir, "pinned", NULL);
+    char *old = g_build_filename(g_get_user_config_dir(), "stacktask", "pinned", NULL);
+    if (!g_file_test(path, G_FILE_TEST_EXISTS) && g_file_test(old, G_FILE_TEST_EXISTS)) {
+        if (g_mkdir(stack, 0700) != 0 && errno != EEXIST)
+            g_warning("%s: %s", stack, g_strerror(errno));
+        else if (g_mkdir(dir, 0755) != 0 && errno != EEXIST)
+            g_warning("%s: %s", dir, g_strerror(errno));
+        else if (rename(old, path) != 0)
+            g_warning("moving %s to %s: %s", old, path, g_strerror(errno));
+    }
+    g_free(old);
+    g_free(dir);
+    g_free(stack);
+    return path;
+}
+
 static void pins_load(gboolean create)
 {
     g_ptr_array_set_size(S.pins, 0);
@@ -778,7 +802,10 @@ static void pins_load(gboolean create)
         if (!missing || !create)
             return;
         char *dir = g_path_get_dirname(S.pins_path);
+        char *stack = g_path_get_dirname(dir);
+        g_mkdir(stack, 0700);   /* ~/.stack: only its owner's */
         g_mkdir_with_parents(dir, 0755);
+        g_free(stack);
         g_free(dir);
         data = g_strdup(DEFAULT_PINS);
         len = strlen(data);
@@ -2762,6 +2789,28 @@ static GtkWidget *dnd_button(void)
     return b;
 }
 
+static void on_theme_clicked(GtkButton *b, gpointer data)
+{
+    (void)b; (void)data;
+    session_hide();
+    stack_theme_client_dialog(NULL);
+}
+
+/* Theme…: the Stack theme library's dialog, a window of its own; only
+ * there when the library is installed */
+static GtkWidget *theme_button(void)
+{
+    GtkWidget *label = gtk_label_new("Theme…");
+    gtk_label_set_xalign(GTK_LABEL(label), 0);
+    GtkWidget *b = gtk_button_new();
+    gtk_button_set_child(GTK_BUTTON(b), label);
+    gtk_widget_add_css_class(b, "flat");
+    gtk_widget_add_css_class(b, "st-action");
+    gtk_widget_set_focusable(b, FALSE);
+    g_signal_connect(b, "clicked", G_CALLBACK(on_theme_clicked), NULL);
+    return b;
+}
+
 static void on_session_outside(GtkGestureClick *g, int n, double x, double y, gpointer data)
 {
     (void)n; (void)data;
@@ -2808,6 +2857,8 @@ static void session_build(void)
     gtk_box_append(GTK_BOX(P.notes_inset), P.notes_empty);
 
     GtkWidget *actions = gtk_box_new(GTK_ORIENTATION_VERTICAL, 0);
+    if (stack_theme_client_has_dialog())
+        gtk_box_append(GTK_BOX(actions), theme_button());
     gtk_box_append(GTK_BOX(actions), dnd_button());
     gtk_box_append(GTK_BOX(actions), gtk_separator_new(GTK_ORIENTATION_HORIZONTAL));
     P.icons = session_icons();
@@ -3953,113 +4004,113 @@ static void on_add_clicked(GtkButton *b, gpointer data)
 }
 
 static const char *css =
-    "window.st-bar { background: " FRAME_COLOR "; }"
+    "window.st-bar { background: var(--st-frame); }"
     ".st-bar scrolledwindow, .st-bar viewport { background: transparent; }"
     ".st-item { margin: 3px 6px; padding: 6px 0; border-radius: 6px; }"
-    ".st-item:hover { background: #444444; }"
-    ".st-item.st-active { background: #505050; }"
+    ".st-item:hover { background: var(--st-button-checked); }"
+    ".st-item.st-active { background: var(--st-frame-hover); }"
     ".st-item.st-idle image { opacity: 0.55; }"
     ".st-item.st-idle:hover image { opacity: 0.85; }"
-    ".st-badge { font-family: Sans; font-size: 6.5pt; font-weight: bold; color: #ffffff;"
-    "  background: #2f6db0; border-radius: 6px; padding: 0 3px; min-width: 6px; }"
-    ".st-sep { background: #4a4a4a; min-height: 1px; margin: 6px 11px; }"
+    ".st-badge { font-family: var(--st-font-ui); font-size: var(--st-size-mini); font-weight: bold; color: var(--st-accent-text);"
+    "  background: var(--st-accent); border-radius: 6px; padding: 0 3px; min-width: 6px; }"
+    ".st-sep { background: var(--st-separator); min-height: 1px; margin: 6px 11px; }"
     ".st-bar .st-add { margin: 3px 6px; padding: 4px 0 6px; min-height: 0; min-width: 0;"
-    "  border-radius: 6px; color: #a8a8a6; background: none; box-shadow: none; }"
-    ".st-bar .st-add:hover { color: #ffffff; }"
+    "  border-radius: 6px; color: var(--st-text-dim); background: none; box-shadow: none; }"
+    ".st-bar .st-add:hover { color: var(--st-text-strong); }"
     ".st-tray-item { margin: 2px 6px; padding: 5px 0; border-radius: 6px; }"
-    ".st-tray-item:hover { background: #444444; }"
-    ".st-bar .st-clock { font-family: Sans; font-size: 9pt; font-weight: bold; color: #eeeeec;"
+    ".st-tray-item:hover { background: var(--st-button-checked); }"
+    ".st-bar .st-clock { font-family: var(--st-font-ui); font-size: var(--st-size-label); font-weight: bold; color: var(--st-text);"
     "  margin: 6px 4px 0; padding: 5px 0; min-height: 0; min-width: 0; border-radius: 6px;"
     "  background: none; box-shadow: none; }"
-    ".st-bar .st-clock:hover { background: #444444; }"
+    ".st-bar .st-clock:hover { background: var(--st-button-checked); }"
     ".st-bar .st-more { margin: 2px 6px 8px; padding: 6px 0; min-height: 0; min-width: 0;"
-    "  border-radius: 6px; color: #a8a8a6; background: none; box-shadow: none; border: none; }"
-    ".st-bar .st-more:hover { color: #ffffff; }"
+    "  border-radius: 6px; color: var(--st-text-dim); background: none; box-shadow: none; border: none; }"
+    ".st-bar .st-more:hover { color: var(--st-text-strong); }"
     /* the session card, where mako shows notifications */
-    ".st-card { background: " FRAME_COLOR "; padding: 8px; border-radius: 10px;"
-    "  box-shadow: 0 3px 9px rgba(0,0,0,0.55), 0 0 0 1px rgba(255,255,255,0.06); }"
+    ".st-card { background: var(--st-frame); padding: 8px; border-radius: 10px;"
+    "  box-shadow: 0 3px 9px var(--st-shadow), 0 0 0 1px var(--st-highlight); }"
     ".st-note { padding: 10px 12px; }"
     /* the pop-up card: red edged while it holds a critical one */
-    ".st-card.st-critical { box-shadow: 0 3px 9px rgba(0,0,0,0.55), 0 0 0 1px #c01c28; }"
-    ".st-note.st-critical .st-note-summary { color: #f66151; }"
-    ".st-low .st-note-summary, .st-low .st-note-body { color: #a8a8a6; }"
+    ".st-card.st-critical { box-shadow: 0 3px 9px var(--st-shadow), 0 0 0 1px var(--st-danger); }"
+    ".st-note.st-critical .st-note-summary { color: var(--st-danger-text); }"
+    ".st-low .st-note-summary, .st-low .st-note-body { color: var(--st-text-dim); }"
     ".st-note-action { padding: 3px 10px; min-height: 0; border-radius: 5px;"
-    "  font-family: Sans; font-size: 9pt; color: #eeeeec; background: #4a4a4a; box-shadow: none; }"
-    ".st-note-action:hover { background: #2f6db0; color: #ffffff; }"
-    ".st-note + .st-note { border-top: 1px solid #1c1c1c; }"
-    ".st-note-summary { font-family: Sans; font-size: 9.5pt; font-weight: bold; color: #eeeeec; }"
-    ".st-note-body { font-family: Sans; font-size: 9.5pt; color: #c8c8c6; }"
-    ".st-notes-empty { font-family: Sans; font-size: 9.5pt; color: #7c7c7a; padding: 18px 12px; }"
-    ".st-note-age { font-family: Sans; font-size: 8pt; color: #8a8a88; }"
+    "  font-family: var(--st-font-ui); font-size: var(--st-size-label); color: var(--st-text); background: var(--st-frame-hover); box-shadow: none; }"
+    ".st-note-action:hover { background: var(--st-accent); color: var(--st-accent-text); }"
+    ".st-note + .st-note { border-top: 1px solid var(--st-menu-border); }"
+    ".st-note-summary { font-family: var(--st-font-ui); font-size: var(--st-size-body); font-weight: bold; color: var(--st-text); }"
+    ".st-note-body { font-family: var(--st-font-ui); font-size: var(--st-size-body); color: var(--st-text-body); }"
+    ".st-notes-empty { font-family: var(--st-font-ui); font-size: var(--st-size-body); color: var(--st-text-faint); padding: 18px 12px; }"
+    ".st-note-age { font-family: var(--st-font-ui); font-size: var(--st-size-xsmall); color: var(--st-text-muted); }"
     ".st-card .st-action { padding: 5px 10px; min-height: 0; border-radius: 6px;"
-    "  font-family: Sans; font-size: 9.5pt; color: #eeeeec; background: none; box-shadow: none; }"
-    ".st-card .st-action:hover { background: #2f6db0; color: #ffffff; }"
-    ".st-activity { font-size: 6pt; color: #e5a50a; margin: 0 2px 0 0; }"
-    ".st-card separator { background: #4a4a4a; margin: 4px 6px; min-height: 1px; }"
+    "  font-family: var(--st-font-ui); font-size: var(--st-size-body); color: var(--st-text); background: none; box-shadow: none; }"
+    ".st-card .st-action:hover { background: var(--st-accent); color: var(--st-accent-text); }"
+    ".st-activity { font-size: var(--st-size-tiny); color: var(--st-warning); margin: 0 2px 0 0; }"
+    ".st-card separator { background: var(--st-separator); margin: 4px 6px; min-height: 1px; }"
     ".st-menu { padding: 6px; min-width: 200px; }"
-    ".st-card .st-menu-back { color: #a8a8a6; }"
-    ".st-menu-end { color: #a8a8a6; }"
+    ".st-card .st-menu-back { color: var(--st-text-dim); }"
+    ".st-menu-end { color: var(--st-text-dim); }"
     /* popovers: our frame colour */
-    "popover.st-popover > contents { background: " FRAME_COLOR "; color: #eeeeec;"
-    "  border-radius: 8px; padding: 6px; box-shadow: 0 2px 8px rgba(0,0,0,0.5); }"
+    "popover.st-popover > contents { background: var(--st-frame); color: var(--st-text);"
+    "  border-radius: 8px; padding: 6px; box-shadow: 0 2px 8px var(--st-shadow); }"
     "popover.st-popover modelbutton { border-radius: 5px; padding: 4px 10px; min-height: 0; }"
     "popover.st-popover modelbutton:hover, popover.st-popover modelbutton:selected"
-    "  { background: #2f6db0; color: #ffffff; }"
-    "popover.st-popover separator { background: #4a4a4a; margin: 4px 6px; }"
+    "  { background: var(--st-accent); color: var(--st-accent-text); }"
+    "popover.st-popover separator { background: var(--st-separator); margin: 4px 6px; }"
     /* calendar in a black inset */
-    ".st-cal-inset { background: #000000; border-radius: 8px; padding: 8px; }"
-    ".st-cal-inset calendar { background: transparent; color: #eeeeec; border: none; }"
+    ".st-cal-inset { background: var(--st-base); border-radius: 8px; padding: 8px; }"
+    ".st-cal-inset calendar { background: transparent; color: var(--st-text); border: none; }"
     ".st-cal-inset calendar > header { background: none; border: none; }"
     ".st-cal-inset calendar > header > button { background: none; box-shadow: none;"
-    "  color: #a8a8a6; min-height: 0; }"
-    ".st-cal-inset calendar > header > button:hover { color: #ffffff; }"
-    ".st-cal-inset calendar > grid > label.day-name { color: #8a8a88; font-size: 8pt; }"
-    ".st-cal-inset calendar > grid > label.week-number { color: #5c5c5a; }"
+    "  color: var(--st-text-dim); min-height: 0; }"
+    ".st-cal-inset calendar > header > button:hover { color: var(--st-text-strong); }"
+    ".st-cal-inset calendar > grid > label.day-name { color: var(--st-text-muted); font-size: var(--st-size-xsmall); }"
+    ".st-cal-inset calendar > grid > label.week-number { color: var(--st-text-disabled); }"
     ".st-cal-inset calendar > grid > label.day-number { padding: 4px 6px; border-radius: 5px; }"
-    ".st-cal-inset calendar > grid > label.day-number:hover { background: #222222; }"
-    ".st-cal-inset calendar > grid > label.day-number.other-month { color: #5c5c5a; }"
-    ".st-cal-inset calendar > grid > label.today { font-weight: bold; color: #ffffff; }"
+    ".st-cal-inset calendar > grid > label.day-number:hover { background: var(--st-row-hover); }"
+    ".st-cal-inset calendar > grid > label.day-number.other-month { color: var(--st-text-disabled); }"
+    ".st-cal-inset calendar > grid > label.today { font-weight: bold; color: var(--st-text-strong); }"
     ".st-cal-inset calendar > grid > label.day-number:selected"
-    "  { background: #2f6db0; color: #ffffff; }"
+    "  { background: var(--st-accent); color: var(--st-accent-text); }"
     /* launcher */
     "window.st-launcher { background: transparent; }"
     /* floating: a gap to the bar and the top, rounded all round, a shadow */
-    ".st-panel { background: " FRAME_COLOR "; padding: 8px; margin: 0 16px;"
-    "  border-radius: 10px; box-shadow: 0 4px 16px rgba(0,0,0,0.55),"
-    "  0 0 0 1px rgba(255,255,255,0.06); }"
-    ".st-search { font-family: Sans; font-size: 9.5pt; color: #ffffff; background: #1e1e1e;"
+    ".st-panel { background: var(--st-frame); padding: 8px; margin: 0 16px;"
+    "  border-radius: 10px; box-shadow: 0 4px 16px var(--st-shadow),"
+    "  0 0 0 1px var(--st-highlight); }"
+    ".st-search { font-family: var(--st-font-ui); font-size: var(--st-size-body); color: var(--st-text-strong); background: var(--st-field);"
     "  padding: 3px 8px; border-radius: 5px; min-height: 0; box-shadow: none;"
-    "  border: none; outline: none; caret-color: #ffffff; }"
-    ".st-search selection { background: #3d5a80; }"
-    ".st-inset { background: #000000; border-radius: 8px; }"
-    ".st-side { background: #141414; border-radius: 8px 0 0 8px; box-shadow: 8px 0 #141414; }"
-    ".st-side.st-side-mid { background: #0e0e0e; box-shadow: 8px 0 #0e0e0e; }"
+    "  border: none; outline: none; caret-color: var(--st-text-strong); }"
+    ".st-search selection { background: var(--st-selection); }"
+    ".st-inset { background: var(--st-base); border-radius: 8px; }"
+    ".st-side { background: var(--st-side-1); border-radius: 8px 0 0 8px; box-shadow: 8px 0 var(--st-side-1); }"
+    ".st-side.st-side-mid { background: var(--st-side-2); box-shadow: 8px 0 var(--st-side-2); }"
     ".st-side list { background: transparent; padding: 4px 0; }"
-    ".st-side row { padding: 4px 10px; margin: 0 4px; border-radius: 5px; color: #9a9a98;"
-    "  font-size: 9.5pt; min-height: 0; }"
-    ".st-side row:hover { background: #222222; color: #eeeeec; }"
-    ".st-side row:selected, .st-side row:selected:hover { background: #2f6db0; color: #ffffff; }"
+    ".st-side row { padding: 4px 10px; margin: 0 4px; border-radius: 5px; color: var(--st-text-muted);"
+    "  font-size: var(--st-size-body); min-height: 0; }"
+    ".st-side row:hover { background: var(--st-row-hover); color: var(--st-text); }"
+    ".st-side row:selected, .st-side row:selected:hover { background: var(--st-accent); color: var(--st-accent-text); }"
     ".st-grid { background: transparent; padding: 10px; }"
     ".st-grid flowboxchild { padding: 0; border-radius: 8px; outline: none; }"
-    ".st-grid flowboxchild:hover { background: #161616; }"
-    ".st-grid flowboxchild:focus-visible { background: #1e2a3a; }"
+    ".st-grid flowboxchild:hover { background: var(--st-list-hover); }"
+    ".st-grid flowboxchild:focus-visible { background: var(--st-focus-bg); }"
     ".st-tile { padding: 10px 4px 8px; }"
-    ".st-tile-label { color: #d8d8d6; font-size: 9pt; }"
+    ".st-tile-label { color: var(--st-text-body); font-size: var(--st-size-label); }"
     /* frameless icons: the all-apps toggle and the session actions */
     ".st-icon-btn { padding: 4px; min-height: 0; min-width: 0;"
     "  background: none; box-shadow: none; border: none; outline: none; }"
-    ".st-icon-btn { color: #7c7c7a; }"
-    ".st-icon-btn:hover { color: #b8b8b6; }"
-    ".st-icon-btn.st-danger { color: #c01c28; }"
-    ".st-icon-btn.st-danger:hover { color: #e01b24; }"
-    ".st-icon-btn.st-info, .st-icon-btn.st-info:hover { color: #3584e4; }"
-    ".st-icon-btn.st-active { color: #78aeed; }"
-    ".st-hint { font-family: Sans; font-size: 9pt; color: #a8a8a6; }"
+    ".st-icon-btn { color: var(--st-text-faint); }"
+    ".st-icon-btn:hover { color: var(--st-text-dim); }"
+    ".st-icon-btn.st-danger { color: var(--st-danger); }"
+    ".st-icon-btn.st-danger:hover { color: var(--st-danger-hover); }"
+    ".st-icon-btn.st-info, .st-icon-btn.st-info:hover { color: var(--st-info); }"
+    ".st-icon-btn.st-active { color: var(--st-active); }"
+    ".st-hint { font-family: var(--st-font-ui); font-size: var(--st-size-label); color: var(--st-text-dim); }"
     ".st-all flowbox { background: transparent; padding: 6px; }"
-    ".st-all flowboxchild { padding: 4px 8px; border-radius: 6px; color: #d8d8d6; font-size: 9.5pt;"
+    ".st-all flowboxchild { padding: 4px 8px; border-radius: 6px; color: var(--st-text-body); font-size: var(--st-size-body);"
     "  min-height: 0; outline: none; }"
-    ".st-all flowboxchild:hover { background: #161616; }"
-    ".st-all flowboxchild:focus-visible { background: #1e2a3a; }";
+    ".st-all flowboxchild:hover { background: var(--st-list-hover); }"
+    ".st-all flowboxchild:focus-visible { background: var(--st-focus-bg); }";
 
 static void on_monitors_changed(GListModel *m, guint pos, guint removed, guint added, gpointer d)
 {
@@ -4217,13 +4268,16 @@ static void on_activate(GtkApplication *app, gpointer data)
         g_application_quit(G_APPLICATION(app));
         return;
     }
-    g_object_set(gtk_settings_get_default(), "gtk-application-prefer-dark-theme", TRUE, NULL);
+    /* the colours: the Stack theme library sets light or dark from the theme
+     * when it's installed; without it, the built-in Stack Dark is dark */
+    if (!stack_theme_client_init(NULL, NULL))
+        g_object_set(gtk_settings_get_default(), "gtk-application-prefer-dark-theme", TRUE, NULL);
 
     S.entries = g_hash_table_new_full(g_str_hash, g_str_equal, NULL, entry_free);
     S.resolve_cache = g_hash_table_new_full(g_str_hash, g_str_equal, g_free, g_free);
     S.pins = g_ptr_array_new_with_free_func(g_free);
     S.warned = g_hash_table_new_full(g_str_hash, g_str_equal, g_free, NULL);
-    S.pins_path = g_build_filename(g_get_user_config_dir(), "stacktask", "pinned", NULL);
+    S.pins_path = pins_path();
 
     build_bar();
     pins_load(TRUE);

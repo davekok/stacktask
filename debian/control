@@ -12,7 +12,7 @@ Rules-Requires-Root: no
 Package: stacktask
 Architecture: any
 Depends: ${shlibs:Depends}, ${misc:Depends}
-Recommends: gtklock
+Recommends: gtklock, stack-theme
 Description: vertical task bar for labwc
  StackTask is a vertical task bar for labwc and other wlroots compositors:
  pinned and running apps, an app launcher, tray icons, a clock with a

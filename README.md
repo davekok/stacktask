@@ -5,9 +5,10 @@ A vertical task bar for labwc, a sibling of
 [stackfolder](https://github.com/davekok/stackfolder).
 
 The bar sits on the left edge of the first monitor, as wide as their tab
-strips and in the same labwc theme colour (`#353535`). From the top:
+strips and in the colours of the Stack theme (see [Theme](#theme)). From
+the top:
 
-- **Pinned apps**, in the order of `~/.config/stacktask/pinned`. A pinned app
+- **Pinned apps**, in the order of `~/.stack/stacktask/pinned`. A pinned app
   that is not running is drawn dimmed.
 - **Other running apps**, in the order they were opened.
 - **+** opens the launcher.
@@ -27,7 +28,7 @@ Clicking the app whose window already has focus does nothing.
 
 ## Pinned apps
 
-`~/.config/stacktask/pinned` lists one desktop file ID per line, without
+`~/.stack/stacktask/pinned` lists one desktop file ID per line, without
 `.desktop`, top to bottom. Every line ends with a newline, the last one
 included; there are no comments or empty lines. Each line needs a desktop
 file in the usual application folders (`~/.local/share/applications` comes
@@ -40,6 +41,11 @@ created on first start:
     nl.davekok.StackTerm
 
 Changes to the file show at once. Pin / Unpin in the menus rewrites it.
+
+Earlier versions kept the file in `~/.config/stacktask/pinned`. On start,
+stacktask moves it to `~/.stack/stacktask/pinned` if the new one doesn't
+exist yet (creating `~/.stack`, mode 0700, if needed). If both exist the new
+one is used and the old one is left alone; the old path isn't read anymore.
 
 ## Launcher
 
@@ -89,8 +95,9 @@ if it has one and dismisses the pop-up; other actions show as buttons.
 
 ⋮ opens a floating card in the same place, over the pop-ups: the
 notifications of the last minute, newest first with their age ("No recent
-notifications" when there are none), then Do not disturb and the session
-icons of the launcher. Escape or a click beside the card closes it.
+notifications" when there are none), then Theme… (when the Stack theme
+library is installed), Do not disturb and the session icons of the
+launcher. Escape or a click beside the card closes it.
 
 With Do not disturb checked, notifications do not pop up (critical ones
 still do); an orange dot on ⋮ says some came in. The card then lists them
@@ -108,6 +115,17 @@ The launcher and the card are also app actions, for key bindings:
 
 (`launcher` for the launcher, `calendar` for the calendar,
 `do-not-disturb` to switch Do not disturb on or off.)
+
+## Theme
+
+The colours and fonts come from the Stack theme library
+([stack-theme](https://github.com/davekok/stack-theme)), when it's
+installed: stacktask loads `libstacktheme.so.0` at run time and follows the
+theme as it changes, without a restart. Theme… in the ⋮ card opens the
+library's theme dialog, where the theme for the whole desktop is picked and
+edited. Without the library stacktask uses the built-in Stack Dark colours,
+looks as it always did, and the card has no Theme… row. There's no build
+dependency on stack-theme: `client/` holds a copy of its header-only client.
 
 ## Build
 
