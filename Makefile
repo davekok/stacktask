@@ -2,7 +2,7 @@
 PKGS    = gtk4-layer-shell-0 gtk4 gtk4-wayland gio-unix-2.0 wayland-client
 PREFIX ?= $(HOME)/.local
 APP_ID  = nl.davekok.StackTask
-VERSION = 0.2.6
+VERSION = 0.2.7
 # fixed sizes that also get the icon: some programs (mako) only look there
 ICON_SIZES = 16 24 32 48
 

@@ -4,6 +4,8 @@ A vertical task bar for labwc, a sibling of
 [stackterm](https://github.com/davekok/stackterm) and
 [stackfolder](https://github.com/davekok/stackfolder).
 
+![StackTask on the left edge with Firefox, StackFolder and StackTerm pinned, and the launcher open on its app categories over the Debian wallpaper](docs/screenshot.png)
+
 The bar sits on the left edge of the first monitor, as wide as their tab
 strips and in the colours of the Stack theme (see [Theme](#theme)). From
 the top:
