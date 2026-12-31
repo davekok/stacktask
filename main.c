@@ -33,7 +33,7 @@
 
 #define APP_ID         "nl.davekok.StackTask"
 #ifndef VERSION
-#define VERSION "0.2.8"   /* normally set by the Makefile */
+#define VERSION "0.2.9"   /* normally set by the Makefile */
 #endif
 #define BAR_WIDTH      46
 #define FLOAT_LEFT     16   /* every floating panel's room right of the bar */
@@ -2859,10 +2859,11 @@ static void session_build(void)
     gtk_widget_add_css_class(P.notes_empty, "st-notes-empty");
     gtk_box_append(GTK_BOX(P.notes_inset), P.notes_empty);
 
+    /* Do not disturb right under the notifications it governs */
     GtkWidget *actions = gtk_box_new(GTK_ORIENTATION_VERTICAL, 0);
+    gtk_box_append(GTK_BOX(actions), dnd_button());
     if (stack_theme_client_has_dialog())
         gtk_box_append(GTK_BOX(actions), theme_button());
-    gtk_box_append(GTK_BOX(actions), dnd_button());
     gtk_box_append(GTK_BOX(actions), gtk_separator_new(GTK_ORIENTATION_HORIZONTAL));
     P.icons = session_icons();
     gtk_box_append(GTK_BOX(actions), P.icons);

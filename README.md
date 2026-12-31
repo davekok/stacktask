@@ -97,9 +97,9 @@ if it has one and dismisses the pop-up; other actions show as buttons.
 
 ⋮ opens a floating card in the same place, over the pop-ups: the
 notifications of the last minute, newest first with their age ("No recent
-notifications" when there are none), then Theme… (when the Stack theme
-library is installed), Do not disturb and the session icons of the
-launcher. Escape or a click beside the card closes it.
+notifications" when there are none), right under them Do not disturb, then
+Theme… (when the Stack theme library is installed) and the session icons of
+the launcher. Escape or a click beside the card closes it.
 
 With Do not disturb checked, notifications do not pop up (critical ones
 still do); an orange dot on ⋮ says some came in. The card then lists them
