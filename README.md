@@ -106,8 +106,9 @@ still do); an orange dot on ⋮ says some came in. The card then lists them
 all, however old, until it closes. Do not disturb is off again when
 stacktask starts.
 
-Locking runs gtklock (or swaylock), logging out runs `labwc --exit`, and
-restart and shut down go to logind.
+Locking runs [StackLock](https://github.com/davekok/stacklock) (or gtklock,
+or swaylock), logging out runs `labwc --exit`, and restart and shut down go
+to logind.
 
 The launcher and the card are also app actions, for key bindings:
 
@@ -131,7 +132,7 @@ dependency on stack-theme: `client/` holds a copy of its header-only client.
 
 ## Build
 
-    su -c 'apt install build-essential pkg-config libgtk-4-dev libgtk4-layer-shell-dev libwayland-dev gtklock'
+    su -c 'apt install build-essential pkg-config libgtk-4-dev libgtk4-layer-shell-dev libwayland-dev'
     make
     ./stacktask
     make install        # to ~/.local: binary, .desktop file, icon and the

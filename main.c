@@ -33,7 +33,7 @@
 
 #define APP_ID         "nl.davekok.StackTask"
 #ifndef VERSION
-#define VERSION "0.2.7"   /* normally set by the Makefile */
+#define VERSION "0.2.8"   /* normally set by the Makefile */
 #endif
 #define BAR_WIDTH      46
 #define FLOAT_LEFT     16   /* every floating panel's room right of the bar */
@@ -2016,19 +2016,22 @@ static GtkWidget *clock_new(void)
 /* ------------------------------------------------------------------ */
 /* Session menu: lock, log out, restart, shut down                    */
 
-/* gtklock (or swaylock), labwc --exit, and logind */
+/* stacklock (or gtklock, or swaylock), labwc --exit, and logind */
 static void act_lock(GSimpleAction *a, GVariant *p, gpointer d)
 {
     (void)a; (void)p; (void)d;
     char *path;
-    if ((path = g_find_program_in_path("gtklock"))) {
+    if ((path = g_find_program_in_path("stacklock"))) {
+        g_free(path);
+        spawn("stacklock -d");
+    } else if ((path = g_find_program_in_path("gtklock"))) {
         g_free(path);
         spawn("gtklock -d");
     } else if ((path = g_find_program_in_path("swaylock"))) {
         g_free(path);
         spawn("swaylock -f");
     } else
-        g_warning("lock screen: no screen locker found; install gtklock");
+        g_warning("lock screen: no screen locker found; install stacklock");
 }
 
 static void act_logout(GSimpleAction *a, GVariant *p, gpointer d)
