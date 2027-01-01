@@ -1,3 +1,10 @@
+stacktask (0.2.11) trixie; urgency=medium
+
+  * Launcher: the search field keeps the keyboard focus, searching in a
+    category stays in it, and the launcher is as tall in every view.
+
+ -- Dave Kok <email@davekok.nl>  Fri, 01 Jan 2027 16:33:21 +0100
+
 stacktask (0.2.10) trixie; urgency=medium
 
   * Use the stack-ui library for the theme and its built-in fallback, in

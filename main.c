@@ -33,7 +33,7 @@
 
 #define APP_ID         "nl.davekok.StackTask"
 #ifndef VERSION
-#define VERSION "0.2.10"   /* normally set by the Makefile */
+#define VERSION "0.2.11"   /* normally set by the Makefile */
 #endif
 #define BAR_WIDTH      46
 #define FLOAT_LEFT     16   /* every floating panel's room right of the bar */
@@ -3419,6 +3419,56 @@ static void launcher_place(void)
     gtk_widget_set_margin_top(L.panel, top);
 }
 
+static void all_btn_hint(void);
+
+/*
+ * The launcher is as tall in every view: its content, as tall as ten rows of
+ * the all-apps list, so that switching views doesn't move the panel's edges.
+ * The rows' height depends on the theme's font: measure one.
+ */
+#define LIST_ROWS 10
+
+static int launcher_content_height(void)
+{
+    int row = ICON_SIZE + 8, pad = 2 * 6;  /* .st-all: the rows' and the list's padding */
+    if (L.apps && L.apps->len) {
+        add_app_row(g_ptr_array_index(L.apps, 0));
+        GtkWidget *child = gtk_widget_get_first_child(L.all_list);
+        if (child)
+            gtk_widget_measure(child, GTK_ORIENTATION_VERTICAL, -1, NULL, &row, NULL, NULL);
+        gtk_flow_box_remove_all(GTK_FLOW_BOX(L.all_list));
+        L.all_n = 0;
+    }
+    int h = LIST_ROWS * row + pad;
+    /* and the whole launcher on the screen */
+    int screen = gtk_widget_get_height(GTK_WIDGET(S.bar)), m, chrome = 2 * PANEL_PAD + 2 * 6 + 2 * PANEL_GAP;
+    gtk_widget_measure(L.search_row, GTK_ORIENTATION_VERTICAL, -1, NULL, &m, NULL, NULL);
+    chrome += m;
+    gtk_widget_measure(L.bottom, GTK_ORIENTATION_VERTICAL, -1, NULL, &m, NULL, NULL);
+    chrome += m;
+    if (screen > 0)
+        h = MIN(h, screen - chrome);
+    return MAX(h, 2 * ICON_SIZE);
+}
+
+/* The search field keeps the keyboard at every level of the launcher */
+static void launcher_focus_search(void)
+{
+    GtkWidget *f = gtk_root_get_focus(GTK_ROOT(L.win));
+    if (f && (f == L.search || gtk_widget_is_ancestor(f, L.search)))
+        return;
+    gtk_widget_grab_focus(L.search);
+    gtk_editable_set_position(GTK_EDITABLE(L.search), -1);  /* no select-all */
+}
+
+/* Is the app in the category (and subcategory) shown? */
+static gboolean in_view(GAppInfo *info)
+{
+    if (L.all || L.cat < 0)
+        return TRUE;
+    return in_cat(info, L.cat) && (!L.sub || has_cat(info, L.sub));
+}
+
 static gboolean launcher_render(gpointer data)
 {
     (void)data;
@@ -3432,32 +3482,74 @@ static gboolean launcher_render(gpointer data)
     gtk_flow_box_remove_all(GTK_FLOW_BOX(L.all_list));
     L.all_n = 0;
 
+    int h = launcher_content_height();
+    GtkWidget *fixed[] = { L.grid_scroll, L.all_scroll, L.side1, L.side2 };
+    for (guint i = 0; i < G_N_ELEMENTS(fixed); i++) {
+        gtk_scrolled_window_set_max_content_height(GTK_SCROLLED_WINDOW(fixed[i]), h);
+        gtk_scrolled_window_set_min_content_height(GTK_SCROLLED_WINDOW(fixed[i]), h);
+    }
+
     const char *text = gtk_editable_get_text(GTK_EDITABLE(L.search));
     gboolean searching = text && *text;
-    gtk_widget_set_visible(L.side1, !L.all && !searching && L.cat >= 0);
-    gtk_widget_set_visible(L.side2, !L.all && !searching && L.cat >= 0 && L.sub);
     gtk_widget_set_visible(L.grid_scroll, !L.all);
     gtk_widget_set_visible(L.all_scroll, L.all);
 
-    if (L.all) {
-        /* the whole launcher no taller than a quarter of the screen */
-        int screen = gtk_widget_get_height(GTK_WIDGET(S.bar)), h, chrome = 2 * PANEL_PAD + 2 * 6;
-        gtk_widget_measure(L.search_row, GTK_ORIENTATION_VERTICAL, -1, NULL, &h, NULL, NULL);
-        chrome += h;
-        gtk_widget_measure(L.bottom, GTK_ORIENTATION_VERTICAL, -1, NULL, &h, NULL, NULL);
-        chrome += h;
-        gtk_scrolled_window_set_max_content_height(GTK_SCROLLED_WINDOW(L.all_scroll),
-            screen > 0 ? MAX(screen / 4 - chrome, 2 * ICON_SIZE) : MAX_CONTENT_HEIGHT);
+    /* in a category: the categories down the side, also while searching */
+    GPtrArray *subs = NULL;
+    if (!L.all && L.cat >= 0) {
+        for (guint ci = 0; ci < N_CATS; ci++) {
+            gboolean any = FALSE;
+            for (guint i = 0; i < L.apps->len && !any; i++)
+                any = in_cat(g_ptr_array_index(L.apps, i), ci);
+            if (!any)
+                continue;
+            GIcon *icon = cat_icon(ci);
+            GtkWidget *row = side_row(icon, main_cats[ci].label);
+            g_object_unref(icon);
+            g_object_set_data(G_OBJECT(row), "cat", GINT_TO_POINTER(ci));
+            gtk_list_box_append(GTK_LIST_BOX(L.list1), row);
+            if ((int)ci == L.cat)
+                gtk_list_box_select_row(GTK_LIST_BOX(L.list1), GTK_LIST_BOX_ROW(row));
+        }
+
+        subs = subcats(L.cat);
+        /* a small category shows all its apps at once */
+        guint total = 0;
+        for (guint i = 0; i < L.apps->len; i++)
+            total += in_cat(g_ptr_array_index(L.apps, i), L.cat);
+        if (total <= FLAT_LIMIT)
+            g_ptr_array_set_size(subs, 0);
+        if (L.sub && !g_ptr_array_find_with_equal_func(subs, L.sub, g_str_equal, NULL))
+            g_clear_pointer(&L.sub, g_free);
+
+        if (L.sub) {
+            GIcon *folder = g_themed_icon_new("folder");
+            for (guint i = 0; i < subs->len; i++) {
+                const char *sub = g_ptr_array_index(subs, i);
+                char *label = sub_label(sub);
+                GtkWidget *row = side_row(folder, label);
+                g_free(label);
+                g_object_set_data_full(G_OBJECT(row), "sub", g_strdup(sub), g_free);
+                gtk_list_box_append(GTK_LIST_BOX(L.list2), row);
+                if (strcmp(sub, L.sub) == 0)
+                    gtk_list_box_select_row(GTK_LIST_BOX(L.list2), GTK_LIST_BOX_ROW(row));
+            }
+            g_object_unref(folder);
+        }
     }
+    gtk_widget_set_visible(L.side1, !L.all && L.cat >= 0);
+    gtk_widget_set_visible(L.side2, !L.all && L.cat >= 0 && L.sub);
 
     if (searching || L.all) {
+        /* in a category, only its apps */
         char *q = searching ? g_utf8_casefold(text, -1) : NULL;
         GPtrArray *found = g_ptr_array_new();
         /* names starting with the text first */
         for (int pass = 0; pass < (q ? 2 : 1); pass++)
             for (guint i = 0; i < L.apps->len; i++) {
                 GAppInfo *info = g_ptr_array_index(L.apps, i);
-                if (!q || (app_matches(info, q) && name_starts(info, q) == (pass == 0)))
+                if (in_view(info) &&
+                    (!q || (app_matches(info, q) && name_starts(info, q) == (pass == 0))))
                     g_ptr_array_add(found, info);
             }
         g_free(q);
@@ -3482,62 +3574,25 @@ static gboolean launcher_render(gpointer data)
                     add_cat_tile(ci);
                     break;
                 }
+    } else if (!L.sub) {
+        for (guint i = 0; i < subs->len; i++)
+            add_sub_tile(g_ptr_array_index(subs, i));
+        for (guint i = 0; i < L.apps->len; i++) {
+            GAppInfo *info = g_ptr_array_index(L.apps, i);
+            if (in_cat(info, L.cat) && !has_any(info, subs))
+                add_app_tile(info);
+        }
     } else {
-        for (guint ci = 0; ci < N_CATS; ci++) {
-            gboolean any = FALSE;
-            for (guint i = 0; i < L.apps->len && !any; i++)
-                any = in_cat(g_ptr_array_index(L.apps, i), ci);
-            if (!any)
-                continue;
-            GIcon *icon = cat_icon(ci);
-            GtkWidget *row = side_row(icon, main_cats[ci].label);
-            g_object_unref(icon);
-            g_object_set_data(G_OBJECT(row), "cat", GINT_TO_POINTER(ci));
-            gtk_list_box_append(GTK_LIST_BOX(L.list1), row);
-            if ((int)ci == L.cat)
-                gtk_list_box_select_row(GTK_LIST_BOX(L.list1), GTK_LIST_BOX_ROW(row));
+        for (guint i = 0; i < L.apps->len; i++) {
+            GAppInfo *info = g_ptr_array_index(L.apps, i);
+            if (in_view(info))
+                add_app_tile(info);
         }
-
-        GPtrArray *subs = subcats(L.cat);
-        /* a small category shows all its apps at once */
-        guint total = 0;
-        for (guint i = 0; i < L.apps->len; i++)
-            total += in_cat(g_ptr_array_index(L.apps, i), L.cat);
-        if (total <= FLAT_LIMIT)
-            g_ptr_array_set_size(subs, 0);
-        if (L.sub && !g_ptr_array_find_with_equal_func(subs, L.sub, g_str_equal, NULL))
-            g_clear_pointer(&L.sub, g_free);
-        gtk_widget_set_visible(L.side2, L.sub != NULL);
-
-        if (!L.sub) {
-            for (guint i = 0; i < subs->len; i++)
-                add_sub_tile(g_ptr_array_index(subs, i));
-            for (guint i = 0; i < L.apps->len; i++) {
-                GAppInfo *info = g_ptr_array_index(L.apps, i);
-                if (in_cat(info, L.cat) && !has_any(info, subs))
-                    add_app_tile(info);
-            }
-        } else {
-            GIcon *folder = g_themed_icon_new("folder");
-            for (guint i = 0; i < subs->len; i++) {
-                const char *s = g_ptr_array_index(subs, i);
-                char *label = sub_label(s);
-                GtkWidget *row = side_row(folder, label);
-                g_free(label);
-                g_object_set_data_full(G_OBJECT(row), "sub", g_strdup(s), g_free);
-                gtk_list_box_append(GTK_LIST_BOX(L.list2), row);
-                if (strcmp(s, L.sub) == 0)
-                    gtk_list_box_select_row(GTK_LIST_BOX(L.list2), GTK_LIST_BOX_ROW(row));
-            }
-            g_object_unref(folder);
-            for (guint i = 0; i < L.apps->len; i++) {
-                GAppInfo *info = g_ptr_array_index(L.apps, i);
-                if (in_cat(info, L.cat) && has_cat(info, L.sub))
-                    add_app_tile(info);
-            }
-        }
-        g_ptr_array_free(subs, TRUE);
     }
+    if (subs)
+        g_ptr_array_free(subs, TRUE);
+    all_btn_hint();
+    launcher_focus_search();
     L.syncing = FALSE;
     launcher_place();
     return G_SOURCE_REMOVE;
@@ -3563,8 +3618,6 @@ static void launcher_go(int cat, const char *sub)
     L.sub = g_strdup(sub);
     launcher_render_later();
 }
-
-static void all_btn_hint(void);
 
 static void launcher_set_all(gboolean all)
 {
@@ -3691,14 +3744,28 @@ static void on_all_clicked(GtkButton *b, gpointer data)
     (void)b; (void)data;
     launcher_set_all(!L.all);
     all_btn_hint();
-    gtk_widget_grab_focus(L.search);
+    launcher_focus_search();
 }
 
-/* The all-apps toggle says what it does in the search field's placeholder */
+/* The search field's placeholder: what the all-apps toggle does while the
+ * pointer is on it, otherwise what a search searches */
 static void all_btn_hint(void)
 {
-    gtk_search_entry_set_placeholder_text(GTK_SEARCH_ENTRY(L.search),
-        !L.on_all_btn ? "Search apps" : L.all ? "Show categories" : "Show all apps");
+    if (L.on_all_btn) {
+        gtk_search_entry_set_placeholder_text(GTK_SEARCH_ENTRY(L.search),
+            L.all ? "Show categories" : "Show all apps");
+        return;
+    }
+    if (L.all || L.cat < 0) {
+        gtk_search_entry_set_placeholder_text(GTK_SEARCH_ENTRY(L.search), "Search apps");
+        return;
+    }
+    /* in a category, searching stays in it: say which */
+    char *sub = L.sub ? sub_label(L.sub) : NULL;
+    char *hint = g_strdup_printf("Search %s", sub ? sub : main_cats[L.cat].label);
+    gtk_search_entry_set_placeholder_text(GTK_SEARCH_ENTRY(L.search), hint);
+    g_free(hint);
+    g_free(sub);
 }
 
 static void on_all_btn_enter(GtkEventControllerMotion *c, double x, double y, gpointer data)
@@ -3971,7 +4038,7 @@ static void launcher_show(void)
     launcher_render(NULL);
     overlay_on_monitor(L.win);
     panel_present(L.win);
-    gtk_widget_grab_focus(L.search);
+    launcher_focus_search();
 }
 
 static void launcher_toggle(void)

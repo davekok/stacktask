@@ -57,12 +57,15 @@ with the chosen one highlighted, next to a grid of its subcategories and apps.
 A category of 20 apps or fewer shows them all at once; a larger one groups
 them in subcategories (Text editors, IDEs, ...) that at least two apps
 share, and clicking one adds a second side panel. Typing searches name, generic name,
-keywords and command; Enter starts the first match.
+keywords and command; Enter starts the first match. The search field keeps
+the keyboard at every level. In a category the search stays in it (the
+field says which, "Search Accessories"), with the side panels still there.
 
 The list icon right of the search field shows all apps instead, in two
-columns read top down, icons on the outer edges; the launcher then stays
-within a quarter of the screen's height and the list scrolls. Typing
-filters it.
+columns read top down, icons on the outer edges. Typing filters it.
+
+The launcher is as tall in every view: room for ten rows of that list.
+What doesn't fit scrolls.
 
 At the bottom right are the session icons, as on the ⋮ card: a blue info
 icon that only shows the name and version, Lock screen, Log out, Restart
