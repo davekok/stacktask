@@ -29,11 +29,11 @@
 #include <string.h>
 #include <unistd.h>
 #include "wlr-foreign-toplevel-management-unstable-v1-client-protocol.h"
-#include "client/stack-theme-client.h"
+#include <stack-ui.h>
 
 #define APP_ID         "nl.davekok.StackTask"
 #ifndef VERSION
-#define VERSION "0.2.9"   /* normally set by the Makefile */
+#define VERSION "0.2.10"   /* normally set by the Makefile */
 #endif
 #define BAR_WIDTH      46
 #define FLOAT_LEFT     16   /* every floating panel's room right of the bar */
@@ -2796,7 +2796,7 @@ static void on_theme_clicked(GtkButton *b, gpointer data)
 {
     (void)b; (void)data;
     session_hide();
-    stack_theme_client_dialog(NULL);
+    stack_ui_theme_dialog(NULL);
 }
 
 /* Theme…: the Stack theme library's dialog, a window of its own; only
@@ -2862,7 +2862,7 @@ static void session_build(void)
     /* Do not disturb right under the notifications it governs */
     GtkWidget *actions = gtk_box_new(GTK_ORIENTATION_VERTICAL, 0);
     gtk_box_append(GTK_BOX(actions), dnd_button());
-    if (stack_theme_client_has_dialog())
+    if (stack_ui_theme_has_dialog())
         gtk_box_append(GTK_BOX(actions), theme_button());
     gtk_box_append(GTK_BOX(actions), gtk_separator_new(GTK_ORIENTATION_HORIZONTAL));
     P.icons = session_icons();
@@ -4274,7 +4274,7 @@ static void on_activate(GtkApplication *app, gpointer data)
     }
     /* the colours: the Stack theme library sets light or dark from the theme
      * when it's installed; without it, the built-in Stack Dark is dark */
-    if (!stack_theme_client_init(NULL, NULL))
+    if (!stack_ui_theme_init(NULL, NULL))
         g_object_set(gtk_settings_get_default(), "gtk-application-prefer-dark-theme", TRUE, NULL);
 
     S.entries = g_hash_table_new_full(g_str_hash, g_str_equal, NULL, entry_free);

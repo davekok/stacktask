@@ -128,11 +128,12 @@ theme as it changes, without a restart. Theme… in the ⋮ card opens the
 library's theme dialog, where the theme for the whole desktop is picked and
 edited. Without the library stacktask uses the built-in Stack Dark colours,
 looks as it always did, and the card has no Theme… row. There's no build
-dependency on stack-theme: `client/` holds a copy of its header-only client.
+dependency on stack-theme: [stack-ui](https://github.com/davekok/stack-ui),
+the library the Stack apps share, loads it.
 
 ## Build
 
-    su -c 'apt install build-essential pkg-config libgtk-4-dev libgtk4-layer-shell-dev libwayland-dev'
+    su -c 'apt install build-essential pkg-config stack-ui-dev libgtk-4-dev libgtk4-layer-shell-dev libwayland-dev'
     make
     ./stacktask
     make install        # to ~/.local: binary, .desktop file, icon and the

@@ -1,3 +1,10 @@
+stacktask (0.2.10) trixie; urgency=medium
+
+  * Use the stack-ui library for the theme and its built-in fallback, in
+    place of a copy of the stack-theme client header.
+
+ -- Dave Kok <email@davekok.nl>  Fri, 01 Jan 2027 15:43:43 +0100
+
 stacktask (0.2.9) trixie; urgency=medium
 
   * Do not disturb sits right under the notifications in the session
