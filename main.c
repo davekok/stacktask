@@ -12,8 +12,12 @@
  * A layer-shell bar docked on the left edge of the first monitor. From the
  * top: the pinned apps (~/.stack/stacktask/pinned, one desktop file ID per
  * line), the other running apps, and a + that opens the launcher. At the
- * bottom: the tray (StatusNotifierItem), the clock and a menu with lock, log
- * out, restart and shut down.
+ * bottom: the parked apps, the tray (StatusNotifierItem), the clock and a
+ * menu with lock, log out, restart and shut down.
+ *
+ * An icon can be dragged to a new place: among the pins pins it, among the
+ * running apps unpins it, below the + parks it. Middle-click parks a
+ * running app or brings it back; Shift+middle-click closes all its windows.
  *
  * Running windows come from the wlr-foreign-toplevel-management protocol,
  * which labwc supports.
@@ -33,7 +37,7 @@
 
 #define APP_ID         "nl.davekok.StackTask"
 #ifndef VERSION
-#define VERSION "0.2.11"   /* normally set by the Makefile */
+#define VERSION "0.2.12"   /* normally set by the Makefile */
 #endif
 #define BAR_WIDTH      46
 #define FLOAT_LEFT     16   /* every floating panel's room right of the bar */
@@ -69,7 +73,8 @@ typedef struct {
     GAppInfo  *info;    /* NULL when no desktop file matched */
     char      *app_id;
     gboolean   pinned, used;
-    guint64    order;
+    gboolean   parked;  /* at the bottom, until its last window closes */
+    guint64    order;   /* among the running apps, and among the parked ones */
     GPtrArray *wins;    /* Win*, not owned, oldest first */
     GtkWidget *row, *image, *badge;
 } Entry;
@@ -80,7 +85,8 @@ static struct {
     GDBusConnection *bus;
 
     GtkWindow *bar;
-    GtkWidget *pinned_box, *tasks_box, *separator, *tray_box, *add;
+    GtkWidget *pinned_box, *tasks_box, *separator, *parked_box, *tray_box, *add;
+    GtkWidget *area, *drop_line;   /* the bar's content, and the line a drag shows */
     GtkWidget *clock_label, *clock_button;
 
     GHashTable *entries;       /* key -> Entry* (owned) */
@@ -401,18 +407,11 @@ static const char *menu_action_name(const char *detailed)
     return NULL;
 }
 
-static void on_menu_item(GtkButton *b, gpointer data)
+/* Run the action of a menu row (or of its close icon), the menu closed first */
+static void menu_activate(GObject *b)
 {
-    (void)data;
-    GMenuModel *sub = g_object_get_data(G_OBJECT(b), "submenu");
-    if (sub) {
-        g_ptr_array_add(M.stack, g_object_ref(sub));
-        g_ptr_array_add(M.titles, g_strdup(g_object_get_data(G_OBJECT(b), "label")));
-        menu_render();
-        return;
-    }
-    const char *name = g_object_get_data(G_OBJECT(b), "action");
-    GVariant *target = g_object_get_data(G_OBJECT(b), "target");
+    const char *name = g_object_get_data(b, "action");
+    GVariant *target = g_object_get_data(b, "target");
     GActionGroup *group = M.group ? g_object_ref(M.group) : NULL;
     char *action = g_strdup(name);
     if (target)
@@ -425,6 +424,34 @@ static void on_menu_item(GtkButton *b, gpointer data)
     g_free(action);
     if (group)
         g_object_unref(group);
+}
+
+/* The close icon lies over the row, beside it in the widget tree: a button
+ * takes its clicks in the capture phase, so an icon inside the row would
+ * never see one */
+static void on_menu_close_pressed(GtkGestureClick *g, int n, double x, double y, gpointer data)
+{
+    (void)n; (void)x; (void)y; (void)data;
+    gtk_gesture_set_state(GTK_GESTURE(g), GTK_EVENT_SEQUENCE_CLAIMED);
+}
+
+static void on_menu_close_released(GtkGestureClick *g, int n, double x, double y, gpointer data)
+{
+    (void)n; (void)x; (void)y; (void)data;
+    menu_activate(G_OBJECT(gtk_event_controller_get_widget(GTK_EVENT_CONTROLLER(g))));
+}
+
+static void on_menu_item(GtkButton *b, gpointer data)
+{
+    (void)data;
+    GMenuModel *sub = g_object_get_data(G_OBJECT(b), "submenu");
+    if (sub) {
+        g_ptr_array_add(M.stack, g_object_ref(sub));
+        g_ptr_array_add(M.titles, g_strdup(g_object_get_data(G_OBJECT(b), "label")));
+        menu_render();
+        return;
+    }
+    menu_activate(G_OBJECT(b));
 }
 
 static void on_menu_back(GtkButton *b, gpointer data)
@@ -462,6 +489,37 @@ static GtkWidget *menu_row(const char *label, gboolean checked, gboolean has_che
     gtk_widget_add_css_class(b, "st-action");
     gtk_widget_set_focusable(b, FALSE);
     return b;
+}
+
+/* row with a close icon over its end, which runs action with target */
+static GtkWidget *menu_row_add_close(GtkWidget *row, const char *action, GVariant *target)
+{
+    GtkWidget *x = gtk_image_new_from_icon_name("window-close-symbolic");
+    gtk_image_set_pixel_size(GTK_IMAGE(x), 14);
+    gtk_widget_add_css_class(x, "st-menu-close");
+    gtk_widget_set_valign(x, GTK_ALIGN_CENTER);
+    gtk_accessible_update_property(GTK_ACCESSIBLE(x), GTK_ACCESSIBLE_PROPERTY_LABEL, "Close window", -1);
+    g_object_set_data_full(G_OBJECT(x), "action", g_strdup(action), g_free);
+    if (target)
+        g_object_set_data_full(G_OBJECT(x), "target", g_variant_ref(target),
+                               (GDestroyNotify)g_variant_unref);
+    GtkGesture *click = gtk_gesture_click_new();
+    g_signal_connect(click, "pressed", G_CALLBACK(on_menu_close_pressed), NULL);
+    g_signal_connect(click, "released", G_CALLBACK(on_menu_close_released), NULL);
+    gtk_widget_add_controller(x, GTK_EVENT_CONTROLLER(click));
+    gtk_widget_set_halign(x, GTK_ALIGN_END);
+    gtk_widget_set_margin_end(x, 8);
+
+    /* room for it at the row's end, so a long title stops short of it */
+    GtkWidget *room = gtk_box_new(GTK_ORIENTATION_HORIZONTAL, 0);
+    gtk_widget_set_size_request(room, 16, -1);
+    gtk_box_append(GTK_BOX(gtk_button_get_child(GTK_BUTTON(row))), room);
+
+    GtkWidget *item = gtk_overlay_new();
+    gtk_widget_add_css_class(item, "st-menu-row");
+    gtk_overlay_set_child(GTK_OVERLAY(item), row);
+    gtk_overlay_add_overlay(GTK_OVERLAY(item), x);
+    return item;
 }
 
 /* Does any item in this menu (sections included) have a check mark? */
@@ -524,6 +582,7 @@ static void menu_add_items(GMenuModel *m, gboolean checks, gboolean *sep)
             }
         }
         GtkWidget *row = menu_row(label ? label : "", checked, checks, sub ? "›" : NULL);
+        GtkWidget *item = row;   /* what goes in the list: the row, or it with a close icon */
         gtk_widget_set_sensitive(row, enabled);
         if (sub) {
             g_object_set_data_full(G_OBJECT(row), "submenu", sub, g_object_unref);
@@ -535,9 +594,16 @@ static void menu_add_items(GMenuModel *m, gboolean checks, gboolean *sep)
             if (target)
                 g_object_set_data_full(G_OBJECT(row), "target", target,
                                        (GDestroyNotify)g_variant_unref);
+            /* "st-close": an action (same target) for a close icon at the row's end */
+            char *close = NULL;
+            const char *close_name;
+            if (g_menu_model_get_item_attribute(m, i, "st-close", "s", &close) &&
+                (close_name = menu_action_name(close)))
+                item = menu_row_add_close(row, close_name, target);
+            g_free(close);
         }
         g_signal_connect(row, "clicked", G_CALLBACK(on_menu_item), NULL);
-        gtk_box_append(GTK_BOX(M.list), row);
+        gtk_box_append(GTK_BOX(M.list), item);
         g_free(label);
         g_free(action);
     }
@@ -985,6 +1051,16 @@ static void act_window(GSimpleAction *a, GVariant *p, gpointer group)
         win_activate(w);
 }
 
+static void act_close_window(GSimpleAction *a, GVariant *p, gpointer group)
+{
+    (void)a; (void)group;
+    Win *w = win_by_seq(g_variant_get_uint64(p));
+    if (w) {
+        zwlr_foreign_toplevel_handle_v1_close(w->handle);
+        wl_display_flush(S.display);
+    }
+}
+
 static void act_new(GSimpleAction *a, GVariant *p, gpointer group)
 {
     (void)a; (void)p;
@@ -993,23 +1069,153 @@ static void act_new(GSimpleAction *a, GVariant *p, gpointer group)
         entry_new_window(e);
 }
 
+/* ------------------------------------------------------------------ */
+/* Moving, parking and pinning icons                                  */
+
+typedef enum { GROUP_PINNED, GROUP_TASKS, GROUP_PARKED } Group;
+
+static GtkWidget *group_box(Group g)
+{
+    return g == GROUP_PINNED ? S.pinned_box : g == GROUP_TASKS ? S.tasks_box : S.parked_box;
+}
+
+static Group entry_group(Entry *e)
+{
+    return e->pinned ? GROUP_PINNED : e->parked ? GROUP_PARKED : GROUP_TASKS;
+}
+
+/* a group's entries in bar order, without skip (the array is the caller's) */
+static GPtrArray *group_entries(Group g, Entry *skip)
+{
+    GPtrArray *a = g_ptr_array_new();
+    for (GtkWidget *c = gtk_widget_get_first_child(group_box(g)); c; c = gtk_widget_get_next_sibling(c)) {
+        Entry *e = g_object_get_data(G_OBJECT(c), "st-entry");
+        if (e && e != skip)
+            g_ptr_array_add(a, e);
+    }
+    return a;
+}
+
+/* its line in the pinned file, for an app with a desktop file */
+static char *entry_pin_id(Entry *e)
+{
+    return e->info ? strip_desktop(g_app_info_get_id(e->info)) : NULL;
+}
+
+static int pins_index(const char *id)
+{
+    for (guint i = 0; i < S.pins->len; i++)
+        if (strcmp(g_ptr_array_index(S.pins, i), id) == 0)
+            return i;
+    return -1;
+}
+
+static void pins_remove(const char *id)
+{
+    int i;
+    while ((i = pins_index(id)) >= 0)
+        g_ptr_array_remove_index(S.pins, i);
+}
+
+/*
+ * Put e at position idx (-1: the end) of group g, idx counted without e.
+ * Among the pins pins it (only an app with a desktop file), elsewhere
+ * unpins it: then an app without windows leaves the bar.
+ */
+static void entry_place(Entry *e, Group g, int idx)
+{
+    char *id = entry_pin_id(e);
+    if (g == GROUP_PINNED) {
+        if (!id)
+            return;
+        GPtrArray *pinned = group_entries(GROUP_PINNED, e);
+        pins_remove(id);
+        guint at = S.pins->len;
+        if (idx >= 0 && (guint)idx < pinned->len) {
+            char *ref = entry_pin_id(g_ptr_array_index(pinned, idx));
+            int r = ref ? pins_index(ref) : -1;
+            if (r >= 0)
+                at = r;
+            g_free(ref);
+        }
+        g_ptr_array_insert(S.pins, at, g_strdup(id));
+        g_ptr_array_free(pinned, TRUE);
+        e->parked = FALSE;
+        pins_save();
+    } else {
+        if (e->pinned && id) {
+            pins_remove(id);
+            pins_save();
+        }
+        e->parked = g == GROUP_PARKED;
+        GPtrArray *list = group_entries(g, e);
+        if (idx < 0 || (guint)idx > list->len)
+            idx = list->len;
+        g_ptr_array_insert(list, idx, e);
+        for (guint i = 0; i < list->len; i++)
+            ((Entry *)g_ptr_array_index(list, i))->order = ++S.seq;
+        g_ptr_array_free(list, TRUE);
+    }
+    g_free(id);
+    schedule_refresh();
+}
+
+/* e's position in its group, and the group's size */
+static int entry_index(Entry *e, int *n)
+{
+    GPtrArray *list = group_entries(entry_group(e), NULL);
+    guint i = 0;
+    gboolean found = g_ptr_array_find(list, e, &i);
+    *n = list->len;
+    g_ptr_array_free(list, TRUE);
+    return found ? (int)i : -1;
+}
+
+static void entry_close(Entry *e)
+{
+    for (guint i = 0; i < e->wins->len; i++)
+        zwlr_foreign_toplevel_handle_v1_close(((Win *)g_ptr_array_index(e->wins, i))->handle);
+    wl_display_flush(S.display);
+}
+
 static void act_pin(GSimpleAction *a, GVariant *p, gpointer group)
 {
     (void)a; (void)p;
     Entry *e = entry_from_action(group);
     if (e && e->info)
-        pins_set(e->info, !e->pinned);
+        entry_place(e, e->pinned ? GROUP_TASKS : GROUP_PINNED, e->pinned ? 0 : -1);
+}
+
+static void act_park(GSimpleAction *a, GVariant *p, gpointer group)
+{
+    (void)a; (void)p;
+    Entry *e = entry_from_action(group);
+    if (e && !e->pinned)
+        entry_place(e, e->parked ? GROUP_TASKS : GROUP_PARKED, -1);
+}
+
+static void act_move(GSimpleAction *a, GVariant *p, gpointer group)
+{
+    (void)p;
+    Entry *e = entry_from_action(group);
+    int n, i = e ? entry_index(e, &n) : -1;
+    if (i < 0)
+        return;
+    const char *name = g_action_get_name(G_ACTION(a));
+    int to = g_str_equal(name, "move-top") ? 0 : g_str_equal(name, "move-up") ? i - 1
+           : g_str_equal(name, "move-down") ? i + 1 : -1;
+    if (to >= 0 && to < n && to != i)
+        entry_place(e, entry_group(e), to);
+    else if (to < 0 && i < n - 1)
+        entry_place(e, entry_group(e), -1);
 }
 
 static void act_close(GSimpleAction *a, GVariant *p, gpointer group)
 {
     (void)a; (void)p;
     Entry *e = entry_from_action(group);
-    if (!e)
-        return;
-    for (guint i = 0; i < e->wins->len; i++)
-        zwlr_foreign_toplevel_handle_v1_close(((Win *)g_ptr_array_index(e->wins, i))->handle);
-    wl_display_flush(S.display);
+    if (e)
+        entry_close(e);
 }
 
 static void entry_menu(Entry *e)
@@ -1024,6 +1230,7 @@ static void entry_menu(Entry *e)
             GMenuItem *it = g_menu_item_new(label, NULL);
             g_menu_item_set_action_and_target_value(it, "entry.window",
                                                     g_variant_new_uint64(w->seq));
+            g_menu_item_set_attribute(it, "st-close", "s", "entry.close-window");
             g_menu_append_item(sec, it);
             g_object_unref(it);
             g_free(label);
@@ -1033,24 +1240,49 @@ static void entry_menu(Entry *e)
     }
 
     GMenu *sec = g_menu_new();
-    if (e->info) {
+    if (e->info)
         g_menu_append(sec, "New window", "entry.new");
+    if (!e->pinned)
+        g_menu_append(sec, e->parked ? "Unpark" : "Park", "entry.park");
+    if (e->info)
         g_menu_append(sec, e->pinned ? "Unpin" : "Pin", "entry.pin");
-    }
     if (e->wins->len)
         g_menu_append(sec, e->wins->len > 1 ? "Close all windows" : "Close", "entry.close");
     g_menu_append_section(menu, NULL, G_MENU_MODEL(sec));
     g_object_unref(sec);
 
+    /* the moves last */
+    GMenu *moves = g_menu_new();
+    g_menu_append(moves, "Move to top", "entry.move-top");
+    g_menu_append(moves, "Move up", "entry.move-up");
+    g_menu_append(moves, "Move down", "entry.move-down");
+    g_menu_append(moves, "Move to bottom", "entry.move-bottom");
+    g_menu_append_section(menu, NULL, G_MENU_MODEL(moves));
+    g_object_unref(moves);
+
     GSimpleActionGroup *group = g_simple_action_group_new();
     g_object_set_data_full(G_OBJECT(group), "key", g_strdup(e->key), g_free);
     const GActionEntry actions[] = {
         { .name = "window", .activate = act_window, .parameter_type = "t" },
+        { .name = "close-window", .activate = act_close_window, .parameter_type = "t" },
         { .name = "new",    .activate = act_new },
         { .name = "pin",    .activate = act_pin },
+        { .name = "park",   .activate = act_park },
+        { .name = "move-top",    .activate = act_move },
+        { .name = "move-up",     .activate = act_move },
+        { .name = "move-down",   .activate = act_move },
+        { .name = "move-bottom", .activate = act_move },
         { .name = "close",  .activate = act_close },
     };
     g_action_map_add_action_entries(G_ACTION_MAP(group), actions, G_N_ELEMENTS(actions), group);
+    /* only the moves that do something, within the icon's own group */
+    int n, i = entry_index(e, &n);
+    static const char *up[] = { "move-top", "move-up" }, *down[] = { "move-down", "move-bottom" };
+    for (int k = 0; k < 2; k++) {
+        g_simple_action_set_enabled(G_SIMPLE_ACTION(g_action_map_lookup_action(G_ACTION_MAP(group), up[k])), i > 0);
+        g_simple_action_set_enabled(G_SIMPLE_ACTION(g_action_map_lookup_action(G_ACTION_MAP(group), down[k])),
+                                    i >= 0 && i < n - 1);
+    }
 
     popup_menu(e->row, G_MENU_MODEL(menu), "entry", G_ACTION_GROUP(group));
     g_object_unref(group);
@@ -1064,10 +1296,31 @@ static void on_entry_released(GtkGestureClick *g, int n, double x, double y, Ent
     hide_floating();
     if (button == GDK_BUTTON_PRIMARY)
         entry_click(e);
-    else if (button == GDK_BUTTON_MIDDLE)
-        entry_new_window(e);
-    else if (button == GDK_BUTTON_SECONDARY)
+    else if (button == GDK_BUTTON_MIDDLE) {
+        /* Shift: close all its windows; else park a running app, or bring it back */
+        GdkModifierType mods = gtk_event_controller_get_current_event_state(GTK_EVENT_CONTROLLER(g));
+        if (mods & GDK_SHIFT_MASK)
+            entry_close(e);
+        else if (!e->pinned)
+            entry_place(e, e->parked ? GROUP_TASKS : GROUP_PARKED, -1);
+    } else if (button == GDK_BUTTON_SECONDARY)
         entry_menu(e);
+}
+
+/* A drag carries the entry's key: the entry may be gone by the drop */
+static GdkContentProvider *on_entry_drag_prepare(GtkDragSource *src, double x, double y, Entry *e)
+{
+    (void)src; (void)x; (void)y;
+    hide_floating();
+    return gdk_content_provider_new_typed(G_TYPE_STRING, e->key);
+}
+
+static void on_entry_drag_begin(GtkDragSource *src, GdkDrag *drag, Entry *e)
+{
+    (void)drag;
+    GdkPaintable *icon = gtk_widget_paintable_new(e->image);
+    gtk_drag_source_set_icon(src, icon, ICON_SIZE / 2, ICON_SIZE / 2);
+    g_object_unref(icon);
 }
 
 static void entry_build_row(Entry *e)
@@ -1096,6 +1349,13 @@ static void entry_build_row(Entry *e)
     g_signal_connect(click, "released", G_CALLBACK(on_entry_released), e);
     gtk_widget_add_controller(row, GTK_EVENT_CONTROLLER(click));
 
+    GtkDragSource *drag = gtk_drag_source_new();
+    gtk_drag_source_set_actions(drag, GDK_ACTION_MOVE);
+    g_signal_connect(drag, "prepare", G_CALLBACK(on_entry_drag_prepare), e);
+    g_signal_connect(drag, "drag-begin", G_CALLBACK(on_entry_drag_begin), e);
+    gtk_widget_add_controller(row, GTK_EVENT_CONTROLLER(drag));
+
+    g_object_set_data(G_OBJECT(row), "st-entry", e);
     e->row = g_object_ref_sink(row);
 }
 
@@ -1228,6 +1488,7 @@ static gboolean refresh(gpointer data)
         if (e->used)
             continue;
         e->used = e->pinned = TRUE;
+        e->parked = FALSE;
         g_ptr_array_add(pinned, e);
     }
 
@@ -1264,13 +1525,21 @@ static gboolean refresh(gpointer data)
         entry_update(e);
     }
     prev = NULL;
+    GtkWidget *parked_prev = NULL;
+    guint tasks = 0;
     for (guint i = 0; i < running->len; i++) {
         e = g_ptr_array_index(running, i);
-        place(S.tasks_box, e->row, prev);
-        prev = e->row;
+        if (e->parked) {
+            place(S.parked_box, e->row, parked_prev);
+            parked_prev = e->row;
+        } else {
+            place(S.tasks_box, e->row, prev);
+            prev = e->row;
+            tasks++;
+        }
         entry_update(e);
     }
-    gtk_widget_set_visible(S.separator, pinned->len && running->len);
+    gtk_widget_set_visible(S.separator, pinned->len && tasks);
 
     g_ptr_array_free(pinned, TRUE);
     g_ptr_array_free(running, TRUE);
@@ -4085,6 +4354,8 @@ static const char *css =
     ".st-badge { font-family: var(--st-font-ui); font-size: var(--st-size-mini); font-weight: bold; color: var(--st-accent-text);"
     "  background: var(--st-accent); border-radius: 6px; padding: 0 3px; min-width: 6px; }"
     ".st-sep { background: var(--st-separator); min-height: 1px; margin: 6px 11px; }"
+    ".st-parked { margin-bottom: 4px; }"
+    ".st-dropline { background: var(--st-text-strong); border-radius: 1px; }"
     ".st-bar .st-add { margin: 3px 6px; padding: 4px 0 6px; min-height: 0; min-width: 0;"
     "  border-radius: 6px; color: var(--st-text-dim); background: none; box-shadow: none; }"
     ".st-bar .st-add:hover { color: var(--st-text-strong); }"
@@ -4116,11 +4387,17 @@ static const char *css =
     ".st-card .st-action { padding: 5px 10px; min-height: 0; border-radius: 6px;"
     "  font-family: var(--st-font-ui); font-size: var(--st-size-body); color: var(--st-text); background: none; box-shadow: none; }"
     ".st-card .st-action:hover { background: var(--st-accent); color: var(--st-accent-text); }"
+    ".st-card .st-action:disabled { color: var(--st-text-disabled); }"
     ".st-activity { font-size: var(--st-size-tiny); color: var(--st-warning); margin: 0 2px 0 0; }"
     ".st-card separator { background: var(--st-separator); margin: 4px 6px; min-height: 1px; }"
     ".st-menu { padding: 6px; min-width: 200px; }"
     ".st-card .st-menu-back { color: var(--st-text-dim); }"
     ".st-menu-end { color: var(--st-text-dim); }"
+    ".st-menu-close { color: var(--st-text-dim); padding: 2px; border-radius: 4px; }"
+    /* the row stays lit while the pointer is on its close icon */
+    ".st-card .st-menu-row:hover .st-action { background: var(--st-accent); color: var(--st-accent-text); }"
+    ".st-card .st-menu-row:hover .st-menu-close { color: var(--st-accent-text); }"
+    ".st-card .st-menu-row .st-menu-close:hover { background: color-mix(in srgb, currentColor 22%, transparent); }"
     /* popovers: our frame colour */
     "popover.st-popover > contents { background: var(--st-frame); color: var(--st-text);"
     "  border-radius: 8px; padding: 6px; box-shadow: 0 2px 8px var(--st-shadow); }"
@@ -4204,6 +4481,148 @@ static void on_bar_pressed(GtkGestureClick *g, int n, double x, double y, gpoint
     hide_floating();
 }
 
+/*
+ * Where a drop at y puts the dragged entry e: its group and position
+ * (counted without e), and the y of the line that shows it. Down to the +
+ * among the pins and the running apps, before the first icon whose middle
+ * is below the pointer; right between the two groups it stays in its own.
+ * Below the + it is parked.
+ */
+static void drop_spot(Entry *e, double y, Group *g, int *idx, double *line_y)
+{
+    graphene_rect_t r, add;
+    gboolean have_add = gtk_widget_compute_bounds(S.add, S.area, &add);
+    if (have_add && y > add.origin.y + add.size.height) {
+        GPtrArray *list = group_entries(GROUP_PARKED, NULL);
+        int k = 0;
+        *g = GROUP_PARKED;
+        *idx = -1;
+        *line_y = -1;
+        for (guint i = 0; i < list->len && *line_y < 0; i++) {
+            Entry *x = g_ptr_array_index(list, i);
+            if (!gtk_widget_compute_bounds(x->row, S.area, &r))
+                continue;
+            if (y < r.origin.y + r.size.height / 2) {
+                *idx = k;
+                *line_y = r.origin.y - 3;
+            } else {
+                *line_y = -1;
+            }
+            k += x != e;
+        }
+        if (*line_y < 0) {
+            Entry *last = list->len ? g_ptr_array_index(list, list->len - 1) : NULL;
+            if (last && gtk_widget_compute_bounds(last->row, S.area, &r))
+                *line_y = r.origin.y + r.size.height + 1;
+            else if (gtk_widget_compute_bounds(S.tray_box, S.area, &r))
+                *line_y = r.origin.y - 4;
+            else
+                *line_y = y;
+        }
+        g_ptr_array_free(list, TRUE);
+        return;
+    }
+
+    GPtrArray *pins = group_entries(GROUP_PINNED, NULL), *tasks = group_entries(GROUP_TASKS, NULL);
+    guint others = tasks->len - (g_ptr_array_find(tasks, e, NULL) ? 1 : 0);
+    gboolean found = FALSE;
+    for (int pass = 0; pass < 2 && !found; pass++) {
+        GPtrArray *list = pass ? tasks : pins;
+        int k = 0;
+        for (guint i = 0; i < list->len && !found; i++) {
+            Entry *x = g_ptr_array_index(list, i);
+            if (!gtk_widget_compute_bounds(x->row, S.area, &r))
+                continue;
+            if (y < r.origin.y + r.size.height / 2) {
+                found = TRUE;
+                *line_y = r.origin.y - 3;
+                if (pass == 0) {
+                    *g = GROUP_PINNED;
+                    *idx = k;
+                } else if (k == 0 && pins->len && e->pinned) {
+                    *g = GROUP_PINNED;      /* between the groups: stays a pin */
+                    *idx = -1;
+                } else {
+                    *g = GROUP_TASKS;
+                    *idx = k;
+                }
+            }
+            k += x != e;
+        }
+    }
+    if (!found) {
+        Entry *last = tasks->len ? g_ptr_array_index(tasks, tasks->len - 1)
+                    : pins->len ? g_ptr_array_index(pins, pins->len - 1) : NULL;
+        if (last && gtk_widget_compute_bounds(last->row, S.area, &r))
+            *line_y = r.origin.y + r.size.height + 1;
+        else
+            *line_y = have_add ? add.origin.y - 1 : y;
+        *g = !others && e->pinned ? GROUP_PINNED : GROUP_TASKS;
+        *idx = -1;
+    }
+    if (*g == GROUP_PINNED && !e->info) {   /* only apps with a desktop file are pinned */
+        *g = GROUP_TASKS;
+        *idx = 0;
+    }
+    g_ptr_array_free(pins, TRUE);
+    g_ptr_array_free(tasks, TRUE);
+}
+
+/* the entry a drag of one of our icons carries, else NULL */
+static Entry *drop_entry(GtkDropTarget *t)
+{
+    GdkDrop *drop = gtk_drop_target_get_current_drop(t);
+    if (!drop || !gdk_drop_get_drag(drop))
+        return NULL;   /* from another app */
+    GdkContentProvider *content = gdk_drag_get_content(gdk_drop_get_drag(drop));
+    GValue v = G_VALUE_INIT;
+    g_value_init(&v, G_TYPE_STRING);
+    Entry *e = NULL;
+    if (content && gdk_content_provider_get_value(content, &v, NULL) && g_value_get_string(&v))
+        e = g_hash_table_lookup(S.entries, g_value_get_string(&v));
+    g_value_unset(&v);
+    return e;
+}
+
+static GdkDragAction on_drop_motion(GtkDropTarget *t, double x, double y, gpointer data)
+{
+    (void)x; (void)data;
+    Entry *e = drop_entry(t);
+    if (!e) {
+        gtk_widget_set_visible(S.drop_line, FALSE);
+        return 0;
+    }
+    Group g;
+    int idx;
+    double line_y;
+    drop_spot(e, y, &g, &idx, &line_y);
+    gtk_widget_set_margin_top(S.drop_line, MAX(0, (int)line_y));
+    gtk_widget_set_visible(S.drop_line, TRUE);
+    return GDK_ACTION_MOVE;
+}
+
+static void on_drop_leave(GtkDropTarget *t, gpointer data)
+{
+    (void)t; (void)data;
+    gtk_widget_set_visible(S.drop_line, FALSE);
+}
+
+static gboolean on_drop(GtkDropTarget *t, const GValue *value, double x, double y, gpointer data)
+{
+    (void)t; (void)x; (void)data;
+    gtk_widget_set_visible(S.drop_line, FALSE);
+    const char *key = G_VALUE_HOLDS_STRING(value) ? g_value_get_string(value) : NULL;
+    Entry *e = key ? g_hash_table_lookup(S.entries, key) : NULL;
+    if (!e)
+        return FALSE;
+    Group g;
+    int idx;
+    double line_y;
+    drop_spot(e, y, &g, &idx, &line_y);
+    entry_place(e, g, idx);
+    return TRUE;
+}
+
 static void build_bar(void)
 {
     GtkCssProvider *provider = gtk_css_provider_new();
@@ -4262,12 +4681,34 @@ static void build_bar(void)
     gtk_widget_set_vexpand(scroll, TRUE);
 
     S.tray_box = gtk_box_new(GTK_ORIENTATION_VERTICAL, 0);
+    S.parked_box = gtk_box_new(GTK_ORIENTATION_VERTICAL, 0);
+    gtk_widget_add_css_class(S.parked_box, "st-parked");
 
     GtkWidget *bar = gtk_box_new(GTK_ORIENTATION_VERTICAL, 0);
     gtk_box_append(GTK_BOX(bar), scroll);
+    gtk_box_append(GTK_BOX(bar), S.parked_box);
     gtk_box_append(GTK_BOX(bar), S.tray_box);
     gtk_box_append(GTK_BOX(bar), clock_new());
-    gtk_window_set_child(S.bar, bar);
+
+    /* the line a dragged icon shows where it would go, over the icons */
+    S.drop_line = gtk_drawing_area_new();
+    gtk_widget_add_css_class(S.drop_line, "st-dropline");
+    gtk_widget_set_size_request(S.drop_line, -1, 2);
+    gtk_widget_set_valign(S.drop_line, GTK_ALIGN_START);
+    gtk_widget_set_margin_start(S.drop_line, 9);
+    gtk_widget_set_margin_end(S.drop_line, 9);
+    gtk_widget_set_can_target(S.drop_line, FALSE);
+    gtk_widget_set_visible(S.drop_line, FALSE);
+    S.area = gtk_overlay_new();
+    gtk_overlay_set_child(GTK_OVERLAY(S.area), bar);
+    gtk_overlay_add_overlay(GTK_OVERLAY(S.area), S.drop_line);
+    GtkDropTarget *drop = gtk_drop_target_new(G_TYPE_STRING, GDK_ACTION_MOVE);
+    g_signal_connect(drop, "enter", G_CALLBACK(on_drop_motion), NULL);
+    g_signal_connect(drop, "motion", G_CALLBACK(on_drop_motion), NULL);
+    g_signal_connect(drop, "leave", G_CALLBACK(on_drop_leave), NULL);
+    g_signal_connect(drop, "drop", G_CALLBACK(on_drop), NULL);
+    gtk_widget_add_controller(S.area, GTK_EVENT_CONTROLLER(drop));
+    gtk_window_set_child(S.bar, S.area);
     GtkGesture *press = gtk_gesture_click_new();
     gtk_gesture_single_set_button(GTK_GESTURE_SINGLE(press), 0);
     g_signal_connect(press, "pressed", G_CALLBACK(on_bar_pressed), NULL);

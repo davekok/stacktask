@@ -12,10 +12,10 @@ the top:
 
 - **Pinned apps**, in the order of `~/.stack/stacktask/pinned`. A pinned app
   that is not running is drawn dimmed.
-- **Other running apps**, in the order they were opened.
+- **Other running apps**, in the order they were opened or put in.
 - **+** opens the launcher.
 
-At the bottom: the **tray** icons, the **clock** and **⋮**.
+At the bottom: the **parked** apps, the **tray** icons, the **clock** and **⋮**.
 
 Each app has one icon, with a number when it has more than one window. The
 app with the focused window is highlighted.
@@ -23,10 +23,21 @@ app with the focused window is highlighted.
 | On an app icon | Action                                                         |
 |----------------|----------------------------------------------------------------|
 | Click          | Start it; raise its window; with several windows, cycle them   |
-| Middle-click   | New window                                                     |
-| Right-click    | Its windows, New window, Pin / Unpin, Close (all windows)      |
+| Middle-click   | Park a running app at the bottom, or bring a parked one back   |
+| Shift+middle-click | Close all its windows                                      |
+| Drag           | Move it (see below)                                            |
+| Right-click    | Its windows, New window, Park / Unpark, Pin / Unpin, Close (all windows), Move to top / up / down / to bottom |
 
 Clicking the app whose window already has focus does nothing.
+In the menu, each window's row raises that window; the ✕ at the row's end
+closes it.
+
+Drag an icon to move it: a line shows where it goes. Among the pinned apps
+it pins the app (one with a desktop file), among the running apps it unpins
+it, below the + it parks it. Right between the pinned and the running apps
+an icon stays in its own group. A parked app stays parked until its last
+window closes; pinned apps aren't parked. Unpinning an app that isn't
+running takes it off the bar.
 
 ## Pinned apps
 
@@ -42,7 +53,8 @@ created on first start:
     nl.davekok.StackFolder
     nl.davekok.StackTerm
 
-Changes to the file show at once. Pin / Unpin in the menus rewrites it.
+Changes to the file show at once. Pin / Unpin in the menus, and moving or
+dragging a pinned app, rewrite it.
 
 Earlier versions kept the file in `~/.config/stacktask/pinned`. On start,
 stacktask moves it to `~/.stack/stacktask/pinned` if the new one doesn't

@@ -1,3 +1,10 @@
+stacktask (0.2.12) trixie; urgency=medium
+
+  * Park, pin, drag to reorder, middle-click park, Shift+middle-click
+    close, per-window close
+
+ -- Dave Kok <email@davekok.nl>  Sat, 02 Jan 2027 12:26:05 +0100
+
 stacktask (0.2.11) trixie; urgency=medium
 
   * Launcher: the search field keeps the keyboard focus, searching in a
